@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#030305">
+    <link rel="license" href="https://creativecommons.org/licenses/by-nc-sa/3.0/deed.zh-hans" title="Accretion by Xor · 改编自 jcponcemath · CC BY-NC-SA 3.0">
     <title>个人作品集</title>
     <style>
       :root {
@@ -25,7 +26,7 @@
       .poster { object-fit: cover; }
       canvas { touch-action: pinch-zoom; }
       h1, footer { pointer-events: none; }
-      footer a, footer button { pointer-events: auto; }
+      footer button { pointer-events: auto; }
       @media (max-aspect-ratio: 2/3) {
         .poster {
           height: 150vw;
@@ -47,27 +48,12 @@
         inset: auto 0 0;
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 10px;
+        justify-content: flex-end;
         padding: 48px calc(var(--gutter) + env(safe-area-inset-right))
           calc(clamp(16px, 2.2vw, 40px) + env(safe-area-inset-bottom))
           calc(var(--gutter) + env(safe-area-inset-left));
         background: linear-gradient(transparent, rgb(0 0 0 / 45%));
       }
-      .credits {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: baseline;
-        column-gap: 1.2em;
-        font-size: clamp(11px, .85vw, 13px);
-        line-height: 1.9;
-        letter-spacing: .035em;
-        text-shadow: 0 1px 4px #000;
-        color: #b0b0bb;
-      }
-      a { color: inherit; text-decoration: none; }
-      a:first-child { color: #e1e1e9; }
-      a:hover, a:focus-visible { text-decoration: underline; text-underline-offset: 4px; }
       button {
         padding: 0;
         flex: none;
@@ -91,11 +77,6 @@
       <canvas aria-hidden="true" hidden></canvas>
       <h1>个人作品集</h1>
       <footer>
-        <div class="credits">
-          <a href="https://www.shadertoy.com/view/WcKXDV">Accretion by Xor</a>
-          <a href="https://openprocessing.org/@jcponcemath/2696126">改编自 jcponcemath</a>
-          <a href="https://creativecommons.org/licenses/by-nc-sa/3.0/deed.zh-hans" rel="license">CC BY-NC-SA 3.0</a>
-        </div>
         <button type="button" hidden aria-label="暂停动画">
           <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
             <path class="pause" d="M5 3h2.5v12H5zm5.5 0H13v12h-2.5z"/>
