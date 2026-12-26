@@ -119,6 +119,23 @@
         attribute vec2 point;
         void main() { gl_Position = vec4(point, 0.0, 1.0); }
       `;
+      const sharedDisc = `
+        // Warp the polar coordinates of the disc at seven spatial frequencies.
+        vec3 disc(vec3 p, float depth, float phase) {
+          vec3 field = vec3(2.0 * atan(5.0 * p.y, p.x),
+                            p.z / 3.0, length(p.xy) - (5.0 + depth * 0.2));
+          for (int layer = 1; layer <= 7; ++layer) {
+            float f = float(layer);
+            field += sin(phase + f * field.yzx) / f;
+          }
+          return field;
+        }
+
+        // Give new materials a little breathing room on narrow portrait screens.
+        float framing(float amount) {
+          return 1.0 + .18 * amount * smoothstep(1.06,1.7,size.y/size.x);
+        }
+      `;
       const fragment = `
         precision highp float;
         uniform vec2 size;
@@ -131,16 +148,200 @@
           return v * (27.0 + vv) / (27.0 + 9.0 * vv);
         }
 
-        // Warp the polar coordinates of the disc at seven spatial frequencies.
-        vec3 disc(vec3 p, float depth, float phase) {
-          vec3 field = vec3(2.0 * atan(5.0 * p.y, p.x),
-                            p.z / 3.0, length(p.xy) - (5.0 + depth * 0.2));
-          for (int layer = 1; layer <= 7; ++layer) {
-            float f = float(layer);
-            field += sin(phase + f * field.yzx) / f;
-          }
-          return field;
+${sharedDisc}
+        #ifdef MATERIALS
+        uniform float styleProgress;
+
+        float hash21(vec2 p) {
+          vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973));
+          q += dot(q, q.yzx + 33.33);
+          return fract((q.x + q.y)*q.z);
         }
+        float noise2(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          f = f*f*(3.0-2.0*f);
+          return mix(mix(hash21(i), hash21(i + vec2(1,0)), f.x),
+                     mix(hash21(i + vec2(0,1)), hash21(i + 1.0), f.x), f.y);
+        }
+        float fbm(vec2 p) {
+          mat2 m = mat2(1.76,1.02,-1.02,1.76);
+          float a = .5333*noise2(p);
+          p = m*p + 2.7;
+          a += .2667*noise2(p);
+          p = m*p + 8.9;
+          a += .1333*noise2(p);
+          return a + .0667*noise2(m*p + 5.2);
+        }
+        mat2 rot(float a) {
+          vec2 cs = vec2(cos(a),sin(a));
+          return mat2(cs.x,cs.y,-cs.y,cs.x);
+        }
+        float bell(float x) { return exp(-x*x); }
+
+        // Lensing displaces the dust band tangentially and compresses its
+        // projected thickness. The radial image has two sides at the critical curve.
+        vec3 deepSpace(vec2 p, vec3 base, vec3 field) {
+          float r = length(p);
+          vec2 dir = p/max(.00001,r);
+          vec2 orbit = vec2(cos(clockTime),sin(clockTime));
+          float strain = dot(sin(field),vec3(.48,.30,.22));
+          float flux = dot(base,vec3(.29,.59,.12));
+          vec2 axis = rot(-.338)*p;
+          float d = .395 + .005*dot(dir,orbit) + .004*strain + .005*(base.r-base.b);
+          vec2 bent = axis*(1.0-d*d/max(.05,r*r));
+          bent.x += .034*strain + .03*orbit.x + .04*sin(3.0*axis.y);
+          // Grain and patchy dark lanes inside the galactic plane.
+          vec2 gas = bent*vec2(7.0,4.1) + orbit*.11;
+          float knots = fbm(gas+23.6);
+          float dust = fbm(gas*3.7 + 4.0*knots);
+          float ridge = abs(bent.x + (knots-.5)*.24);
+          float band = .32*bell(ridge/.28) + .78*bell(ridge/.10);
+          float cloud = pow(max(.0,.54*knots+.46*dust),4.0)*3.8;
+          float speck = hash21(floor(p*517.0));
+          float grit = noise2(gas*18.0);
+          vec3 cold = vec3(.64,.78,1.0);
+          vec3 warm = vec3(1.0,.84,.61);
+          vec3 sky = vec3(.005,.007,.018) + vec3(.022,.028,.059)*knots*knots;
+          sky += mix(cold,vec3(.93,.94,1.0),dust) * band * cloud *
+                 (.11 + .49*grit + .54*speck*speck);
+          sky += vec3(.035,.04,.06)*speck*speck*(.25+knots);
+
+          // Each lensed filament is sharp on one side and falls off into a broader halo.
+          float x = r-d;
+          float rim = noise2(dir*2.6 + .3*orbit);
+          float caustic = noise2(dir*4.1 + r*142.0 + orbit*.7);
+          float strand = noise2(dir*9.2 + r*300.0 + orbit*1.6);
+          float scratch = caustic*.52 + strand*.48;
+          float bw = .008 + .005*rim + .003*flux;
+          float hot = (.74 + .21*rim + .14*flux - .27*dir.y*dir.x);
+          vec3 split = vec3(bell((x+.0035)/bw),bell(x/bw),bell((x-.0035)/bw));
+          vec3 ring = split * vec3(1.01,1.0,.88) * hot;
+          float ghost = .26*bell((x-.021-.004*strain)/.004) +
+                        .18*bell((x+.024+.006*strain)/.005);
+          vec3 glint = mix(warm,cold,smoothstep(-.55,.47,dir.x*dir.y+strain*.32));
+          ring += glint*(ghost*(.44+scratch) + .21*bell(x/.036) + .054*bell(x/.117));
+          float wisps = (bell((x-.058)/.048) + .82*bell((x+.060)/.044));
+          ring += mix(glint,vec3(1.0,.99,.86),flux)*wisps*
+                  (.045+.26*flux+.17*rim)*pow(scratch*1.48,3.0);
+          ring += cold * bell(x/.105)*band*(.21*grit + .20*scratch)*flux;
+          float interior = smoothstep(.06,.37,r);
+          sky *= mix(.035,1.0,interior*interior);
+          float image = bell((axis.x+.03*strain+.018)/max(.002,r*.135));
+          sky += cold * image * (.16+grit)*cloud*smoothstep(.045,.29,r)*(1.0-smoothstep(.30,.39,r));
+          sky += vec3(.005,.006,.012);
+          return sky + ring;
+        }
+
+        // A bank of backlit fog behind the near wall, pierced by a second distant eddy.
+        vec3 abyss(vec2 p, vec3 base, vec3 field) {
+          float r = length(p);
+          vec2 dir = p/max(r,.25);
+          vec2 orbit = vec2(cos(clockTime),sin(clockTime));
+          float flux = dot(base,vec3(.38,.46,.16));
+          float strain = dot(sin(field),vec3(.50,.32,.18));
+          vec2 eddy = rot(2.1*r+.14*strain)*p;
+          float mist = fbm(eddy*4.4+orbit*.25);
+          float u = r + .046*strain + .07*(mist-.5) + .04*(dir.x-dir.y);
+          float key = dot(dir,vec2(.79,-.61));
+          float soft = smoothstep(-.77,.85,key+.12*strain);
+          float falloff = .46 + .14*soft + .045*flux;
+          float glow = 1.0-smoothstep(falloff-.07,falloff+.065+.44*soft,u);
+          float grain = hash21(floor(p*520.0));
+          float spiral = r + .066*dir.x - .022*dir.y + .03*mist + .021*strain;
+          float inner = (bell((spiral-.21)/.021)+.34*bell((spiral-.19)/.068))
+                        * smoothstep(-.3,.63,dir.y-.28*dir.x);
+          float veil = .864 + .096*mist + .054*dir.y - .051*dir.x
+                     - .15*inner*(.26+grain) - .044*bell(r/.24);
+          float wall = .009 + .175*bell((u-.71)/.30) + .045*flux;
+          float light = mix(wall*(.6+mist),veil,glow);
+          light += .14*soft*bell((u-.62)/.28) + .038*(grain-.5);
+          return vec3(.927,.95,1.0)*light;
+        }
+        // Value noise on a cylinder. Interpolate across the last angular cell so a
+        // bristle can continue across the back of the vortex without a visible join.
+        float inkStroke(vec2 brush, float around, float across) {
+          vec2 q = brush * vec2(around, across);
+          vec2 i = floor(q), f = fract(q);
+          f = f*f*(3.0 - 2.0*f);
+          vec2 ends = mod(i.x + vec2(0.0, 1.0), around);
+          vec2 a = vec2(ends.x, i.y), b = vec2(ends.y, i.y);
+          vec2 dy = vec2(0.0, 1.0);
+          return mix(mix(hash21(a), hash21(b), f.x),
+                     mix(hash21(a + dy), hash21(b + dy), f.x), f.y);
+        }
+
+        vec3 inkMaterial(vec2 p, vec3 base, vec3 field) {
+          float r = length(p);
+          if (r < 0.08) return vec3(0.0);
+          vec2 dir = p/r;
+          vec2 orbit = vec2(cos(clockTime), sin(clockTime));
+          float t = atan(p.y, p.x) * 0.159154943;
+          float light = dot(base, vec3(0.35, 0.48, 0.17));
+          float flare = max(base.r, max(base.g,base.b));
+          float strain = dot(sin(field), vec3(0.38, 0.37, 0.25));
+
+          // Bend the brush at its root. The long hairs separate further from the
+          // centre. The original ray field pulls short filaments through those hairs.
+          vec2 paper = p * 4.4 + orbit * 0.51;
+          float wash = fbm(paper);
+          float fan = noise2(dir*1.7 + orbit.yx * 0.45 + 8.0);
+          float skew = dot(dir, orbit);
+          float w = smoothstep(0.13, 0.87, r);
+          float root = r + (wash - 0.5) * (0.035 + 0.16*w)
+                         + (fan - 0.5) * (0.020 + 0.14*w)
+                         + (0.002 + 0.032*w) * skew;
+          float radial = root + 0.012 * (base.b - base.r) + 0.004 * strain;
+          float az = t - 0.26*root - 0.051*skew - 0.095*(wash - 0.5);
+          vec2 brush = vec2(az, radial);
+          float load = inkStroke(brush, 6.0, 10.0);
+          float paint = inkStroke(brush + vec2(0.23, -0.13), 12.0, 27.0);
+          float rib = inkStroke(brush, 17.0, 65.0);
+          float hair = inkStroke(brush, 34.0, 134.0);
+          float tooth = noise2(78.0*p + orbit + 0.8*strain);
+          float grain = hash21(floor(p*330.0));
+          float dry = 0.47*hair + 0.30*rib + 0.15*tooth + 0.08*grain;
+
+          // A torn edge, branching pools of gouache and a spray of broken pigment.
+          float centre = smoothstep(0.106, 0.110, radial + 0.032*(dry - 0.5));
+          float lengthwise = 1.0 - smoothstep(0.025, 0.33, abs(p.y));
+          float reach = 0.797 + 0.18*(fan - 0.5) + 0.20*(load - 0.5)
+                      + 0.080*flare + lengthwise*(0.033 + 0.13*flare);
+          float chips = fbm(p*26.0 + 2.3*wash + orbit);
+          float rough = 0.56*(chips-0.5) + 0.145*(tooth-0.5) + 0.082*(grain-0.5);
+          float edge = reach - root + 0.088*(paint - 0.5) + rough;
+          float coverage = smoothstep(-0.012, 0.008, edge);
+          float crumbs = smoothstep(0.66, 0.79, 0.51*tooth + 0.26*grain + 0.23*chips);
+          coverage = max(coverage, crumbs * smoothstep(-0.22, 0.0, edge));
+
+          // Black cuts follow the stroke, rather than a contour around the whole hole.
+          float cut = 0.44*load + 0.30*paint + 0.26*dry + 0.04*strain + 0.8*rough;
+          float density = smoothstep(0.155, 0.207, cut + 0.04*light + (1.0-w)*0.05);
+          float sweep = r + 0.026*fan + 0.009*skew + 0.021*lengthwise*light;
+          float scratch = inkStroke(vec2(az, sweep), 8.0, 43.0);
+          float lines = abs(scratch - 0.50);
+          float thin = 0.028 + 0.026*dry;
+          float fray = smoothstep(0.27, 0.51, hair*0.35 + paint*0.65);
+          density *= 1.0 - fray*(1.0 - smoothstep(0.004, thin, lines));
+          density *= 0.13 + 0.87*smoothstep(0.09, 0.195, rib + 0.12*(tooth-0.5));
+          float fibre = inkStroke(vec2(az+0.14, sweep+0.008*skew), 14.0, 88.0);
+          density *= 1.0 - 0.62*smoothstep(0.905,0.98,fibre);
+
+          // Dark indigo underprint, carmine, cinnabar, coral, gilt and paper white.
+          float pressure = 0.35*load + 0.26*paint + 0.18*wash + 0.21*dry
+                         + 0.12*light + 0.08*(base.r - base.b) + 0.044*strain;
+          vec3 pigment = mix(vec3(0.065, 0.052, 0.131), vec3(0.67, 0.045, 0.115),
+                             smoothstep(0.14, 0.274, pressure));
+          pigment = mix(pigment, vec3(1.0, 0.154, 0.265), smoothstep(0.25, 0.44, pressure));
+          pigment = mix(pigment, vec3(1.0, 0.242, 0.088), smoothstep(0.59, 0.89, pressure));
+          float lining = 1.0 - smoothstep(0.119, 0.35, radial);
+          float mineral = lining + 0.63*(dry-0.5) + 0.86*rough + 0.25*light;
+          pigment = mix(pigment, vec3(1.0, 0.624, 0.31), smoothstep(0.25, 0.52, mineral));
+          float ivory = smoothstep(0.43, 0.64, mineral + 0.19*(paint - 0.5));
+          pigment = mix(pigment, vec3(1.0, 0.914, 0.755), ivory);
+          return pigment * (0.947 + 0.084*dry + 0.062*(grain - 0.5))
+                         * density * coverage * centre;
+        }
+        #endif
 
         void main() {
           float lens = min(size.y, 1.5 * size.x);
@@ -158,7 +359,182 @@
             light += (1.0 + cos(spectrum + (depth + q.x + n * 0.4))) / stride;
           }
           float fade = 1.0 - smoothstep(1.0, 1.45, abs(screen.y));
+          #ifndef MATERIALS
           gl_FragColor = vec4(tone(light) * fade, 1.0);
+          #else
+          vec3 base = tone(light);
+          float a = smoothstep(0.0,1.0,styleProgress);
+          float b = smoothstep(1.0,2.0,styleProgress);
+          float c = smoothstep(2.0,3.0,styleProgress);
+          vec2 p = screen * framing(a);
+          vec3 field = disc(vec3(.1) + normalize(vec3(p,1.0))*12.0,12.0,clockTime+1.5);
+          // Match the moving boundary across materials. Stretch the brush into
+          // narrow caustics before the dark occlusion lifts into a white well.
+          float r = length(p);
+          vec2 dir = p/max(.00001,r);
+          float eye = mix(mix(.266,.108,a),.395,b);
+          vec3 color = base;
+          if (styleProgress < 2.0) {
+            vec2 brush = dir*max(0.0,.108+(r-eye)*(1.0+.38*b));
+            color = mix(base,inkMaterial(brush,base,field),a);
+          }
+          if (styleProgress > 1.0 && styleProgress < 3.0) {
+            vec2 lensPos = dir*max(.00001,.395+(r-eye)*(1.0-.14*(1.0-b)));
+            lensPos *= 1.0-.17*c;
+            color = mix(color,deepSpace(lensPos,base,field),b);
+          }
+          if (styleProgress > 2.0) color = mix(color,abyss(p,base,field),c);
+          gl_FragColor = vec4(color*mix(fade,1.0,b),1.0);
+          #endif
+        }
+      `;
+
+      const swarmVertex = `
+        precision highp float;
+        attribute vec2 corner;
+        attribute vec4 seed;
+        attribute vec4 traits;
+        uniform vec2 size;
+        uniform float clockTime;
+        uniform float travel;
+        uniform float styleProgress;
+        varying vec2 local;
+        varying vec2 tile;
+        varying vec4 tint;
+        varying vec4 media;
+        varying vec3 bevel;
+        const float TAU = 6.28318530718;
+
+        ${sharedDisc}
+
+        void main() {
+          float paint = smoothstep(0.0,1.0,styleProgress);
+          float lens = min(size.y, 1.5*size.x)/framing(paint);
+          float px = 2.0/lens;
+          float sky = smoothstep(1.0,2.0,styleProgress);
+          float crowd = smoothstep(2.0,3.0,styleProgress);
+          float z = traits.w;
+          float z2 = z*z;
+          float side = seed.y*TAU - travel*(.034+.049*seed.z);
+          float path = seed.w*TAU + travel*(.13+.05*traits.x);
+          float undulation = sin(path);
+          float radius = .45 + 1.2*seed.x;
+          vec2 polar = vec2(cos(side),sin(side));
+          vec3 ray = normalize(vec3(polar*radius,1.0));
+          vec3 q = disc(vec3(.1) + ray*12.0,12.0,clockTime+1.5);
+          vec3 flow = sin(q);
+          float pull = .013*flow.y+.011*flow.x+.017*flow.z;
+
+          // These are different projections of the same persistent population.
+          float brushR = .33 + .86*seed.x + .11*undulation + .085*flow.z;
+          float skyR = .29 + 1.94*pow(seed.x,.82) + pull*.34;
+          float wallR = .49 + 1.39*pow(seed.x,1.70);
+          wallR += .043*undulation + pull + .026*sin(side*3.0+clockTime);
+          float arm = sin(2.0*side - 4.7*wallR + .4*undulation);
+          wallR += .052*arm;
+
+          // A thinner sheet breaks free of the wall, receding into white mist.
+          float fallen = step(.984,traits.y);
+          float dive = .5+.5*undulation;
+          wallR = mix(wallR,.115+.61*pow(dive,.68)+pull*.42,fallen);
+          float r = mix(mix(brushR,skyR,sky),wallR,crowd);
+          float theta = side + mix(.27*sin(side*3.0+path*.27)+.065*flow.y,
+                                   .028*undulation+.01*flow.x,sky);
+          theta += crowd*(-1.95*log(max(.08,wallR)) + .09*flow.y +
+                          .25*sin(side*3.0+1.8*wallR+.24*undulation));
+          vec2 dir = vec2(cos(theta),sin(theta));
+          vec2 pos = dir*r;
+
+          // Pigment splits into chips of different lengths. The same seeds become
+          // cool, faint stars close to the caustic and the arc of the Milky Way.
+          float rare = pow(seed.z,10.0);
+          float chip = (.004+.025*rare+.012*pow(traits.x,15.0))*(.72+.42*traits.z);
+          float splash = 1.0-smoothstep(.85,1.25,brushR-.082*sin(side*5.0+.34*flow.y));
+          float alpha = mix(.11,.86,traits.x)*splash*smoothstep(.18,.68,brushR);
+          vec3 red = mix(vec3(.18,.004,.026),vec3(1.0,.09,.185),smoothstep(.08,.51,traits.y));
+          red = mix(red,vec3(1.0,.72,.38),smoothstep(.976,1.0,traits.y));
+          float b = dot(pos,vec2(.943,.333))*(1.0-.156/max(.05,r*r));
+          float lane = exp(-29.0*b*b);
+          float scint = .88+.12*flow.z;
+          float mag = pow(traits.x,24.0);
+          vec3 star = mix(vec3(.59,.77,1.0),vec3(1.0,.94,.74),traits.y);
+          float starAlpha = (.055+.25*lane+.52*mag)*scint*smoothstep(.36,.52,skyR);
+          starAlpha *= .29+.71*seed.z;
+          float starSize = max(px*2.2,.0035+.006*rare+.013*mag);
+          float sprite = mix(max(chip,px*2.2),starSize,sky);
+          vec3 rgb = mix(red,star,sky);
+          alpha = mix(alpha,starAlpha,sky);
+
+          // Project the crowd from distant silhouettes through overlapping midground
+          // bodies to a small number of very close foreshortened figures.
+          float soft = smoothstep(-.6,.95,dot(dir,vec2(.81,-.59)));
+          float fog = 1.0-smoothstep(.16,.55,wallR);
+          float body = .017 + .054*z2 + .055*pow(z,10.0) + .087*pow(z,100.0);
+          body *= (.68+.61*traits.x) * (.58+.46*smoothstep(.28,1.01,wallR));
+          body *= mix(1.0,.61+.94*dive,fallen);
+          float reveal = smoothstep(.01+.32*seed.w,.79+.21*seed.w,crowd);
+          sprite = mix(sprite,body,reveal);
+          float shadow = .009 + pow(traits.z,3.0)*(.043+.11*soft) + (1.0-z)*.064;
+          shadow *= 1.0-smoothstep(.95,1.9,wallR)*.8;
+          // Backlighting dissolves the right-hand lip and distant figures.
+          float silver = soft*(1.0-smoothstep(.48,.89,wallR));
+          float haze = (1.0-.62*z2)*(.94*silver+.48*fog) + .14*fog;
+          float escape = fallen * smoothstep(.45,.97,dot(dir,vec2(-.90,-.44)));
+          haze *= 1.0-.73*escape;
+          vec3 soot = mix(vec3(.93,.948,1.0)*shadow, vec3(.793,.83,.91),clamp(haze,0.0,1.0));
+          float bodyAlpha = (.88+.12*z)*(1.0-.74*fog);
+          bodyAlpha *= mix(1.0,.18+.82*smoothstep(.22,.45,wallR),fallen);
+          bodyAlpha = mix(bodyAlpha,.94,escape*smoothstep(.20,.33,wallR));
+          tint = vec4(mix(rgb,soot,reveal),paint*mix(alpha,bodyAlpha,reveal));
+
+          // The atlas is mirrored per figure. Each plane rolls and shears independently.
+          float roll = theta + 1.15*flow.x*.2;
+          roll += mix(.5*traits.z,TAU*seed.w+.61*undulation+.83*flow.z,crowd);
+          vec2 cs = vec2(cos(roll),sin(roll));
+          mat2 spin = mat2(cs.x,cs.y,-cs.y,cs.x);
+          vec2 uv = corner;
+          uv.x *= mix(1.0,.73+.38*traits.x,reveal);
+          uv.x += reveal*(.09*flow.y+.06*flow.x)*uv.y;
+          pos += spin*uv*sprite;
+          gl_Position = vec4(pos*lens/size,0.0,1.0);
+          local = vec2(corner.x*sign(seed.w-.5),-corner.y);
+          float pose = floor(16.0*traits.z);
+          tile = vec2(mod(pose,4.0),floor(pose*.25));
+          media = vec4(sky,reveal,traits.x,traits.y);
+          vec2 source = (-dir)*spin;
+          source *= vec2(sign(seed.w-.5),-1.0);
+          float rim = (.12+.57*soft+.39*traits.y)*(1.0-.77*fog);
+          rim *= (1.0-smoothstep(1.06,1.65,wallR))*smoothstep(.46,.79,wallR);
+          bevel = vec3(source*(.016+.032*(1.0-z)),rim);
+        }
+      `;
+      const swarmFragment = `
+        precision highp float;
+        uniform sampler2D figures;
+        varying vec2 local;
+        varying vec2 tile;
+        varying vec4 tint;
+        varying vec4 media;
+        varying vec3 bevel;
+        void main() {
+          float sky = media.x, person = media.y;
+          vec3 color = tint.rgb;
+          float alpha = 0.0;
+          if (person < 1.0) {
+            vec2 v = local*vec2(mix(1.15,1.0,sky),mix(1.0+media.z*1.6,1.0,sky));
+            float d = dot(v,v);
+            float chip = 1.0-smoothstep(.10,.185,d+.041*sin(v.x*18.0+media.w*80.0)*cos(21.0*v.y));
+            float star = exp(-36.0*d) + .084*exp(-11.0*d);
+            alpha = mix(chip,star,sky);
+          }
+          if (person > 0.0) {
+            vec2 uv = (tile + .5 + local)*.25;
+            float a = texture2D(figures,uv,-.45).a;
+            float edge = texture2D(figures,uv+bevel.xy*.25,-.45).a;
+            color += vec3(.88,.935,1.0)*bevel.z*max(0.0,a-edge)*person;
+            alpha = mix(alpha,smoothstep(.04,.69,a),person);
+          }
+          gl_FragColor = vec4(color,tint.a*alpha);
         }
       `;
 
@@ -173,6 +549,9 @@
       let frames = 0, interval = 0;
       const TAU = 2 * Math.PI;
       const sensitivity = 0.70;
+      // Only the signed angle of accepted samples can change material.
+      let styleProgress = 0;
+      let travel = 0, previousTime = time;
       let anchor = null;
       let targetTime = time, velocity = 0;
       let lastTurn = -Infinity;
@@ -193,6 +572,9 @@
         // Integrate signed increments so crossing the angle seam never reverses it.
         const turn = Math.atan2(cross, dot);
         if (turn !== 0) {
+          styleProgress = Math.min(3, Math.max(0, styleProgress + turn / TAU));
+          if (styleProgress < 1e-12) styleProgress = 0;
+          if (styleProgress > 3 - 1e-12) styleProgress = 3;
           targetTime += sensitivity * turn;
           lastTurn = performance.now();
         }
@@ -246,7 +628,102 @@
       window.addEventListener('blur', release);
       window.addEventListener('resize', release);
 
-      function createRenderer(gl) {
+      function figureAtlas() {
+        const atlas = document.createElement('canvas');
+        atlas.width = atlas.height = 1024;
+        const ctx = atlas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        // Shoulders, head lean, shoulder span, then paired elbows/wrists and knees/ankles.
+        // Arms are relative to the chest, legs to the pelvis. Shortened limbs recede.
+        const poses = [
+          [  3,-51,-5,17, -41,-18,-49,-45,  48,  1, 72,-13, -27, 40,-24, 84,  29, 31, 58, 59],
+          [ -6,-49, 6,15, -27,-29,-24,-58,  33,-24, 49,-47, -17, 44,-41, 79,  21, 43, 10, 85],
+          [  8,-45, 8,12, -33, 19,-52,  3,  38, -8, 59,-29,  28, 20, -6, 46,  50, -4, 59, 34],
+          [-13,-43,-8,14, -45,  7,-61, 25,  44,-11, 57,-35, -46,-12,-21, 23,   2, 41, 35, 62],
+          [ -4,-51, 4,18, -49, -5,-75,-10,  49,  3, 74, 15, -18, 45,-37, 80,  19, 43, 22, 85],
+          [  4,-44,12,10,  14,  4, 38, -9,  40,  6, 49, 29,  33,-23, 45, 15,  41, -5, 21, 28],
+          [  8,-49,-6,15, -34,-21,-55,-38,  36, 18, 58, 14, -40, 23,-68, -4,   9, 45, 28, 78],
+          [ -2,-52,-7,12, -34, 18,-27, 44,  39, -5, 55, 13,   9, 42, 26, 84, -29, 15,-15, 54],
+          [ 11,-42, 9,14, -34,-18,-51,-31,  43, -3, 56,-25, -32, 29,-66, 24,  36,  9, 10, 47],
+          [ -6,-49,-5,16, -41,-11,-34,-37,  33,-23, 19,-42, -29, 28, -8, 64,  33, 28, 61, -1],
+          [-11,-37,10,12, -36, 14,-59, 21,  41,  3, 61, 19,  25, 18, -8, 40,  42,-21, 63,  9],
+          [ -9,-49,-6,14, -22,-31,-36,-55,  31, 18, 22, 45, -24, 40, -5, 77,  42, 13, 36, 54],
+          [  5,-50, 1,17, -38, 21,-47, 46,  45, 14, 51, 37, -11, 46,  3, 86,  20, 36, 30, 68],
+          [-10,-43,-9,11, -39, -4,-54, 15,  37,  2, 49, 24, -40, -7,-64, 20, -14, 28, 18, 43],
+          [  7,-49, 7,15, -45,  3,-64,-15,  27,-28, 44,-48, -44, 14,-27, 47,  13, 44, -9, 76],
+          [ -5,-47, 6,17, -46,-11,-68,  2,  37,-19, 33,-46, -29, 39,-52,  9,  46, 16, 65, 48]
+        ];
+        // Tapered muscle profiles, from the proximal joint down the local Y axis.
+        const paths = [
+          'M-6 0Q-5-15 3-10Q8-5 6 26C7 52 4 79 4 99Q0 111-4 100C-4 72-8 54-6 0',
+          'M-4 0Q0-14 4 0C7 28 3 65 2.6 101L-2.6 101C-3 78-8 29-4 0',
+          'M-8 0Q0-21 8 0C12 37 7 76 5 100Q0 111-5 100C-5 70-13 42-8 0',
+          'M-5 0Q0-10 5 0C9 37 4 55 3.4 101L-3.4 101C-3 74-11 38-5 0',
+          'M-2.6-2L3-2Q4 1 6 5L7 8Q6 9 4 6L3 14L2 15L1 10L0 17L-1 16L-1 10L-4 15L-3 9L-6 12L-4 6Z',
+          'M-3-2Q-7 5-3 8L9 16Q17 17 14 12L9 8Q4 4 3-2Z',
+          'M-8 5C-14-13 6-17 8-6L8-2L11 2L9 3Q9 12 5 12L0 11L-1 15L-8 12Z',
+          'M-3-11Q-10-12-14-6Q-17 1-29-1Q-21 3-16 1L-22 6Q-11 6-6-3Z'
+        ].map(s => new Path2D(s));
+        poses.forEach(([x,y,lean,w,...j],i) => {
+          const parts = [];
+          let l=-16, r=16, t=-12, b=12;
+          function extent(u,v,d) {
+            l=Math.min(l,u-d); r=Math.max(r,u+d);
+            t=Math.min(t,v-d); b=Math.max(b,v+d);
+          }
+          const h=x+lean, k=y-21;
+          const face=lean<0?-1:1;
+          extent(h,k,14);
+          if (i%5===3) extent(h-23*face,k,10);
+          parts.push([paths[6],h,k,lean/36,face,1]);
+          if (i%5===3) parts.push([paths[7],h,k,lean/36,face,1]);
+          parts.push([new Path2D(`M${h-5} ${k+5}l10 0L${x+7} ${y}h-14Z`),0,0,0,1,1]);
+          // Draw the two halves separately to avoid opposite winding at the spine.
+          for (const side of [1,-1]) {
+            const outline = new Path2D();
+            const a=x+side*w, m=x*.53+side*(w*.42+4), f=side*(w*.22+9);
+            outline.moveTo(x,y-6);
+            outline.bezierCurveTo(a,y-6,a+5*side,y,a,y+11);
+            outline.bezierCurveTo(m,y*.4,m-4*side,-17,f,-8);
+            outline.quadraticCurveTo(f+5*side,8,0,8);
+            outline.lineTo(x*.5-3*side,y*.5);
+            parts.push([outline,0,0,0,1,1]);
+          }
+          for (let n=0;n<4;n++) {
+            const leg=n>=2, side=n%2?1:-1, base=leg?2:0;
+            const ox=leg?0:x, oy=leg?0:y;
+            let u=ox+side*(leg?7:w), v=oy, a;
+            extent(u,v,10);
+            for (let p=0;p<2;p++) {
+              const m=n*4+p*2, U=ox+j[m], V=oy+j[m+1];
+              a=Math.atan2(u-U,V-v);
+              parts.push([paths[base+p],u,v,a,side,Math.hypot(U-u,V-v)/100]);
+              u=U; v=V;
+              extent(u,v,leg?8:6);
+            }
+            a+=.23*Math.sin(i*7+n*5);
+            parts.push([paths[leg?5:4],u,v,a,leg?(w<14?face:side):-side,1]);
+            extent(u,v,21);
+          }
+          const scale=226/Math.max(r-l,b-t);
+          ctx.save();
+          ctx.translate(128+(i%4)*256,128+Math.floor(i/4)*256);
+          ctx.scale(scale,scale);
+          ctx.translate(-(l+r)/2,-(t+b)/2);
+          for (const [path,u,v,a,sx,sy] of parts) {
+            ctx.save();
+            ctx.translate(u,v);
+            ctx.rotate(a);
+            ctx.scale(sx,sy);
+            ctx.fill(path);
+            ctx.restore();
+          }
+          ctx.restore();
+        });
+        return atlas;
+      }
+
+      function link(gl,vertex,fragment) {
         const program = gl.createProgram();
         for (const [type, src] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
           const shader = gl.createShader(type);
@@ -263,18 +740,115 @@
           throw new Error(gl.getProgramInfoLog(program));
         }
         gl.useProgram(program);
-        const point = gl.getAttribLocation(program, 'point');
-        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-        gl.enableVertexAttribArray(point);
-        gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0);
-        const size = gl.getUniformLocation(program, 'size');
-        const clock = gl.getUniformLocation(program, 'clockTime');
+        return program;
+      }
+
+      // One persistent seed per pigment fleck, star and falling figure. Upload
+      // back to front once. Older WebGL 1 drivers can use an expanded triangle list.
+      function createSwarm(gl) {
+        const program = link(gl, swarmVertex, swarmFragment);
+        const ext = gl.getExtension('ANGLE_instanced_arrays');
+        const count = 34000;
+        const quad = [-.5,-.5, .5,-.5, -.5,.5, -.5,.5, .5,-.5, .5,.5];
+        const vertices = new Float32Array(count*(ext ? 8 : 60));
+        let state = 42731;
+        function next() {
+          state = (Math.imul(1664525,state)+1013904223) >>> 0;
+          return (state >>> 8) / 16777216;
+        }
+        for (let i=0; i<count; ++i) {
+          const seed = [next(),next(),next(),next(),next(),next(),next(),(i+.5)/count];
+          if (ext) vertices.set(seed,i*8);
+          else for (let j=0; j<6; ++j) {
+            const at = 60*i+10*j;
+            vertices[at] = quad[2*j];
+            vertices[at+1] = quad[2*j+1];
+            vertices.set(seed,at+2);
+          }
+        }
+        const data = upload(gl, vertices);
+        const corners = ext ? upload(gl,new Float32Array(quad)) : data;
+        const corner = gl.getAttribLocation(program,'corner');
+        const seed = gl.getAttribLocation(program,'seed');
+        const traits = gl.getAttribLocation(program,'traits');
+        const view = gl.getUniformLocation(program,'size');
+        const clock = gl.getUniformLocation(program,'clockTime');
+        const path = gl.getUniformLocation(program,'travel');
+        const progress = gl.getUniformLocation(program,'styleProgress');
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D,texture);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,figureAtlas());
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+        gl.uniform1i(gl.getUniformLocation(program,'figures'),0);
+        return (travel) => {
+          gl.useProgram(program);
+          gl.uniform2f(view,canvas.width,canvas.height);
+          gl.uniform1f(clock,time);
+          gl.uniform1f(path,travel);
+          gl.uniform1f(progress,styleProgress);
+          gl.bindBuffer(gl.ARRAY_BUFFER,corners);
+          gl.enableVertexAttribArray(corner);
+          gl.vertexAttribPointer(corner,2,gl.FLOAT,false,ext ? 0 : 40,0);
+          gl.bindBuffer(gl.ARRAY_BUFFER,data);
+          gl.enableVertexAttribArray(seed);
+          gl.enableVertexAttribArray(traits);
+          gl.vertexAttribPointer(seed,4,gl.FLOAT,false,ext ? 32 : 40,ext ? 0 : 8);
+          gl.vertexAttribPointer(traits,4,gl.FLOAT,false,ext ? 32 : 40,ext ? 16 : 24);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+          if (ext) {
+            ext.vertexAttribDivisorANGLE(seed,1);
+            ext.vertexAttribDivisorANGLE(traits,1);
+            ext.drawArraysInstancedANGLE(gl.TRIANGLES,0,6,count);
+            ext.vertexAttribDivisorANGLE(seed,0);
+            ext.vertexAttribDivisorANGLE(traits,0);
+          } else gl.drawArrays(gl.TRIANGLES,0,6*count);
+          gl.disable(gl.BLEND);
+          for (const attribute of [corner,seed,traits]) gl.disableVertexAttribArray(attribute);
+        };
+      }
+
+      function upload(gl, vertices) {
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+        gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+        return buffer;
+      }
+
+      function screenPass(gl,source) {
+        const program = link(gl,vertex,source);
+        const point = gl.getAttribLocation(program,'point');
+        const screen = upload(gl,new Float32Array([-1,-1,3,-1,-1,3]));
+        const size = gl.getUniformLocation(program,'size');
+        const clock = gl.getUniformLocation(program,'clockTime');
+        const progress = gl.getUniformLocation(program,'styleProgress');
         return () => {
-          gl.viewport(0, 0, canvas.width, canvas.height);
-          gl.uniform2f(size, canvas.width, canvas.height);
-          gl.uniform1f(clock, time);
-          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.useProgram(program);
+          gl.bindBuffer(gl.ARRAY_BUFFER,screen);
+          gl.enableVertexAttribArray(point);
+          gl.vertexAttribPointer(point,2,gl.FLOAT,false,0,0);
+          gl.viewport(0,0,canvas.width,canvas.height);
+          gl.uniform2f(size,canvas.width,canvas.height);
+          gl.uniform1f(clock,time);
+          if (progress !== null) gl.uniform1f(progress,styleProgress);
+          gl.drawArrays(gl.TRIANGLES,0,3);
+        };
+      }
+
+      function createRenderer(gl) {
+        const original = screenPass(gl,fragment);
+        const materials = screenPass(gl,'#define MATERIALS\n'+fragment);
+        const swarm = createSwarm(gl);
+        return () => {
+          // Recover continuous travel from the same clock across its periodic wrap.
+          const delta = time - previousTime;
+          travel += delta - TAU*Math.round(delta/TAU);
+          previousTime = time;
+          if (styleProgress === 0) return original();
+          materials();
+          swarm(travel);
         };
       }
 
