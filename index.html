@@ -113,7 +113,7 @@
         https://creativecommons.org/licenses/by-nc-sa/3.0/
         Ported from p5.js to native WebGL, with responsive framing, adaptive
         sampling resolution, a stable distance floor and playback controls.
-        Orbit the pointer around the core to turn the disc and scrub its flow.
+        Circular pointer motion scrubs the original shader's time parameter.
       */
       const vertex = `
         attribute vec2 point;
@@ -123,7 +123,6 @@
         precision highp float;
         uniform vec2 size;
         uniform float clockTime;
-        uniform vec2 rotation;
 
         // Map accumulated light to display intensity.
         vec3 tone(vec3 energy) {
@@ -146,9 +145,7 @@
         void main() {
           float lens = min(size.y, 1.5 * size.x);
           vec2 screen = (2.0 * gl_FragCoord.xy - size) / lens;
-          // Rotate the rays around the optical axis. Screen Y is up in WebGL.
-          vec2 uv = mat2(rotation.x, rotation.y, -rotation.y, rotation.x) * screen;
-          vec3 ray = normalize(vec3(uv, 1.0));
+          vec3 ray = normalize(vec3(screen, 1.0));
           float depth = 0.0;
           vec3 light = vec3(0.0);
           const vec3 spectrum = vec3(6.0, 1.0, 9.0);
@@ -175,9 +172,9 @@
       let quality = 1;
       let frames = 0, interval = 0;
       const TAU = 2 * Math.PI;
-      let anchor = null;
-      let targetAngle = 0, angle = 0, velocity = 0;
-      let lastTurn = -Infinity, idleRate = 1;
+      let anchor = null, heldPointer = null;
+      let targetTime = time, velocity = 0;
+      let lastTurn = -Infinity;
 
       function sample(point, bounds) {
         const x = point.clientX - bounds.left - bounds.width / 2;
@@ -192,10 +189,11 @@
         const dot = prev.x * x + prev.y * y;
         // Also catch a fast straight pass with no events inside the core.
         if (dot < 0 && Math.abs(cross) <= core * Math.hypot(x - prev.x, y - prev.y)) return;
-        // Signed increments stay continuous through the -pi / +pi seam.
+        // One pointer revolution scrubs one complete period of the sine field.
+        // Integrate signed increments so crossing the angle seam never reverses it.
         const turn = Math.atan2(cross, dot);
         if (turn !== 0) {
-          targetAngle += turn;
+          targetTime += turn;
           lastTurn = performance.now();
         }
       }
@@ -209,30 +207,52 @@
           sample(event, bounds);
         }
       }
+      function endHold(event) {
+        if (heldPointer !== null && (event?.pointerId == null || event.pointerId === heldPointer)) {
+          heldPointer = null;
+          lastTurn = performance.now();
+        }
+      }
       function release(event) {
         if (event?.pointerId == null || event.pointerId === anchor?.id) anchor = null;
+        endHold(event);
       }
-      function advanceOrbit(now, dt) {
-        // Exact critically damped response, with limited catch-up on large jumps.
-        const omega = 28;
-        const error = Math.max(-1.4, Math.min(1.4, angle - targetAngle));
+      function advanceFlow(now, dt) {
+        // Smooth the time input, never the screen coordinates or the image.
+        const omega = 24;
+        const error = Math.max(-1.4, Math.min(1.4, time - targetTime));
         const slope = velocity + omega * error;
         const decay = Math.exp(-omega * dt);
-        angle += (error + slope * dt) * decay - error;
+        time += (error + slope * dt) * decay - error;
         velocity = (velocity - omega * slope * dt) * decay;
+        if (Math.abs(time - targetTime) < 1e-5 && Math.abs(velocity) < 0.00025) {
+          time = targetTime;
+          velocity = 0;
+        }
 
-        // Let manual scrubbing take over the clock, then fade the drift back in.
-        const idle = now - lastTurn > 150 && Math.abs(velocity) < 0.14;
-        const rate = idle ? 3.5 : 28;
-        idleRate += (Number(idle) - idleRate) * (1 - Math.exp(-rate * dt));
-        time = (time + dt * idleRate) % TAU;
+        // No background drift during a gesture. Hold to inspect any chosen frame.
+        // After a short rest, ease back to the original one radian per second.
+        const rest = heldPointer === null ? (now - lastTurn - 900) / 750 : 0;
+        const u = Math.max(0, Math.min(1, rest));
+        const drift = dt * u * u * (3 - 2 * u);
+        time += drift;
+        targetTime += drift;
+        // Rebase both values together to keep the signed distance across 0 intact.
+        const wrap = TAU * Math.floor(time / TAU);
+        time -= wrap;
+        targetTime -= wrap;
       }
 
       canvas.addEventListener('pointerenter', track);
-      canvas.addEventListener('pointerdown', track);
+      canvas.addEventListener('pointerdown', event => {
+        if (!event.isPrimary || event.button !== 0 || paused || !render) return;
+        heldPointer = event.pointerId;
+        track(event);
+      });
       canvas.addEventListener('pointermove', track);
       window.addEventListener('pointerup', event => {
-        if (event.pointerType !== 'mouse') release(event);
+        if (event.pointerType === 'mouse') endHold(event);
+        else release(event);
       });
       canvas.addEventListener('pointerleave', release);
       canvas.addEventListener('pointercancel', release);
@@ -263,13 +283,10 @@
         gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0);
         const size = gl.getUniformLocation(program, 'size');
         const clock = gl.getUniformLocation(program, 'clockTime');
-        const rotation = gl.getUniformLocation(program, 'rotation');
         return () => {
           gl.viewport(0, 0, canvas.width, canvas.height);
           gl.uniform2f(size, canvas.width, canvas.height);
-          // One turn of the disc advances the original flow by 1/3 cycle.
-          gl.uniform1f(clock, (time + angle / 3) % TAU);
-          gl.uniform2f(rotation, Math.cos(angle), Math.sin(angle));
+          gl.uniform1f(clock, time);
           gl.drawArrays(gl.TRIANGLES, 0, 3);
         };
       }
@@ -285,7 +302,7 @@
       function animate(now) {
         if (last !== undefined) {
           const dt = now - last;
-          advanceOrbit(now, Math.min(0.064, dt / 1000));
+          advanceFlow(now, Math.min(0.064, dt / 1000));
           interval += dt;
           frames++;
           if (interval >= 1500) {
@@ -306,7 +323,7 @@
         cancelAnimationFrame(frame);
         if (paused || document.hidden) {
           release();
-          targetAngle = angle;
+          targetTime = time;
           velocity = 0;
         }
         last = undefined;
@@ -317,7 +334,7 @@
       }
       function fallback() {
         release();
-        targetAngle = angle;
+        targetTime = time;
         velocity = 0;
         render = undefined;
         cancelAnimationFrame(frame);
