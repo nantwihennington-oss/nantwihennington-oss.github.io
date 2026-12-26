@@ -113,7 +113,7 @@
         https://creativecommons.org/licenses/by-nc-sa/3.0/
         Ported from p5.js to native WebGL, with responsive framing, adaptive
         sampling resolution, a stable distance floor and playback controls.
-        Added pointer-driven lens distortion, disc tilt and pressure waves.
+        Orbit the pointer around the core to turn the disc and scrub its flow.
       */
       const vertex = `
         attribute vec2 point;
@@ -123,9 +123,7 @@
         precision highp float;
         uniform vec2 size;
         uniform float clockTime;
-        uniform vec2 focus;
-        uniform vec4 pointer; // screen position, presence, pressure
-        uniform vec3 pulse;   // press origin and elapsed seconds
+        uniform vec2 rotation;
 
         // Map accumulated light to display intensity.
         vec3 tone(vec3 energy) {
@@ -147,41 +145,23 @@
 
         void main() {
           float lens = min(size.y, 1.5 * size.x);
-          vec2 view = size / lens;
           vec2 screen = (2.0 * gl_FragCoord.xy - size) / lens;
-          vec2 uv = screen - focus * min(view, vec2(1.9)) * vec2(0.16, 0.18);
-
-          // A soft rotating lens pulls the ray field around the pointer.
-          vec2 offset = screen - pointer.xy * view;
-          float nearPointer = exp(-7.5 * dot(offset, offset)) * pointer.z;
-          float pull = nearPointer * (0.30 + 0.40 * pointer.w);
-          uv -= pull * (offset + 0.86 * vec2(-offset.y, offset.x));
-
-          // Send a short, expanding refraction wave from the point of contact.
-          vec2 delta = screen - pulse.xy * view;
-          float radius = length(delta);
-          float front = radius - 1.85 * pulse.z;
-          float wave = exp(-55.0 * front * front) * sin(22.0 * front)
-                       * (1.0 - smoothstep(0.0, 1.3, pulse.z));
-          uv += 0.068 * wave * delta / max(0.04, radius);
-          float tilt = 0.12 * focus.x;
-          vec2 rot = vec2(cos(tilt), sin(tilt));
-          uv = mat2(rot.x, rot.y, -rot.y, rot.x) * uv;
-          float flowTime = clockTime + pull * 0.35;
+          // Rotate the rays around the optical axis. Screen Y is up in WebGL.
+          vec2 uv = mat2(rotation.x, rotation.y, -rotation.y, rotation.x) * screen;
           vec3 ray = normalize(vec3(uv, 1.0));
           float depth = 0.0;
           vec3 light = vec3(0.0);
           const vec3 spectrum = vec3(6.0, 1.0, 9.0);
           for (int i = 0; i < 20; ++i) {
             float n = float(i);
-            vec3 q = disc(vec3(0.1) + ray * depth, depth, flowTime + n * 0.3);
+            vec3 q = disc(vec3(0.1) + ray * depth, depth, clockTime + n * 0.3);
             vec3 grooves = (1.0 - cos(q)) * 0.4;
             float stride = max(0.0001, sqrt(dot(grooves, grooves) + q.z * q.z));
             depth += stride;
             light += (1.0 + cos(spectrum + (depth + q.x + n * 0.4))) / stride;
           }
           float fade = 1.0 - smoothstep(1.0, 1.45, abs(screen.y));
-          gl_FragColor = vec4(tone(light * (1.0 + 0.36 * pull + 0.18 * wave)) * fade, 1.0);
+          gl_FragColor = vec4(tone(light) * fade, 1.0);
         }
       `;
 
@@ -194,50 +174,65 @@
       let frame, last, render;
       let quality = 1;
       let frames = 0, interval = 0;
-      const target = { x: 0, y: 0, active: false, down: false };
-      const pointer = new Float32Array(4);
-      const focus = new Float32Array(2);
-      const pulse = new Float32Array([0, 0, 1.3]);
+      const TAU = 2 * Math.PI;
+      let anchor = null;
+      let targetAngle = 0, angle = 0, velocity = 0;
+      let lastTurn = -Infinity, idleRate = 1;
 
-      function track(event) {
-        if (!event.isPrimary || paused || !render) return;
-        const bounds = canvas.getBoundingClientRect();
-        target.x = 2 * (event.clientX - bounds.left) / bounds.width - 1;
-        target.y = 1 - 2 * (event.clientY - bounds.top) / bounds.height;
-        if (!target.active) {
-          pointer[0] = target.x;
-          pointer[1] = target.y;
+      function sample(point, bounds) {
+        const x = point.clientX - bounds.left - bounds.width / 2;
+        const y = point.clientY - bounds.top - bounds.height / 2;
+        // Direction is undefined near the centre. Re-anchor on the far side.
+        const core = 0.065 * Math.min(bounds.height, 1.5 * bounds.width);
+        const prev = anchor;
+        anchor = x*x + y*y > core*core ? { x, y, id: point.pointerId } : null;
+        if (!anchor || !prev || prev.id !== point.pointerId) return;
+
+        const cross = prev.x * y - prev.y * x;
+        const dot = prev.x * x + prev.y * y;
+        // Also catch a fast straight pass with no events inside the core.
+        if (dot < 0 && Math.abs(cross) <= core * Math.hypot(x - prev.x, y - prev.y)) return;
+        // Signed increments stay continuous through the -pi / +pi seam.
+        const turn = Math.atan2(cross, dot);
+        if (turn !== 0) {
+          targetAngle += turn;
+          lastTurn = performance.now();
         }
-        target.active = true;
+      }
+      function track(event) {
+        if (!event.isPrimary || paused || !render || document.hidden) return;
+        const bounds = canvas.getBoundingClientRect();
+        const samples = event.getCoalescedEvents?.();
+        if (samples?.length) {
+          for (const point of samples) sample(point, bounds);
+        } else {
+          sample(event, bounds);
+        }
       }
       function release(event) {
-        if (event?.isPrimary === false) return;
-        target.active = target.down = false;
+        if (event?.pointerId == null || event.pointerId === anchor?.id) anchor = null;
       }
-      function advancePointer(dt) {
-        // Separate response times keep the plasma nimble and the core heavier.
-        const follow = 1 - Math.exp(-dt / 65);
-        const drift = 1 - Math.exp(-dt / (target.active ? 185 : 240));
-        pointer[0] += (target.x - pointer[0]) * follow;
-        pointer[1] += (target.y - pointer[1]) * follow;
-        pointer[2] += (Number(target.active) - pointer[2]) * (1 - Math.exp(-dt / 120));
-        pointer[3] += (Number(target.down) - pointer[3]) * (1 - Math.exp(-dt / 150));
-        focus[0] += ((target.active ? target.x : 0) - focus[0]) * drift;
-        focus[1] += ((target.active ? target.y : 0) - focus[1]) * drift;
-        pulse[2] = Math.min(1.3, pulse[2] + dt / 1000);
+      function advanceOrbit(now, dt) {
+        // Exact critically damped response, with limited catch-up on large jumps.
+        const omega = 28;
+        const error = Math.max(-1.4, Math.min(1.4, angle - targetAngle));
+        const slope = velocity + omega * error;
+        const decay = Math.exp(-omega * dt);
+        angle += (error + slope * dt) * decay - error;
+        velocity = (velocity - omega * slope * dt) * decay;
+
+        // Let manual scrubbing take over the clock, then fade the drift back in.
+        const idle = now - lastTurn > 150 && Math.abs(velocity) < 0.14;
+        const rate = idle ? 3.5 : 28;
+        idleRate += (Number(idle) - idleRate) * (1 - Math.exp(-rate * dt));
+        time = (time + dt * idleRate) % TAU;
       }
 
+      canvas.addEventListener('pointerenter', track);
+      canvas.addEventListener('pointerdown', track);
       canvas.addEventListener('pointermove', track);
-      canvas.addEventListener('pointerdown', event => {
-        if (!event.isPrimary || event.button !== 0 || paused || !render) return;
-        track(event);
-        target.down = true;
-        pulse.set([target.x, target.y, 0]);
-      });
       window.addEventListener('pointerup', event => {
-        if (!event.isPrimary) return;
-        target.down = false;
-        if (event.pointerType !== 'mouse') release();
+        if (event.pointerType !== 'mouse') release(event);
       });
       canvas.addEventListener('pointerleave', release);
       canvas.addEventListener('pointercancel', release);
@@ -268,34 +263,29 @@
         gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0);
         const size = gl.getUniformLocation(program, 'size');
         const clock = gl.getUniformLocation(program, 'clockTime');
-        const center = gl.getUniformLocation(program, 'focus');
-        const cursor = gl.getUniformLocation(program, 'pointer');
-        const wave = gl.getUniformLocation(program, 'pulse');
+        const rotation = gl.getUniformLocation(program, 'rotation');
         return () => {
           gl.viewport(0, 0, canvas.width, canvas.height);
           gl.uniform2f(size, canvas.width, canvas.height);
-          gl.uniform1f(clock, time);
-          gl.uniform2fv(center, focus);
-          gl.uniform4fv(cursor, pointer);
-          gl.uniform3fv(wave, pulse);
+          // One turn of the disc advances the original flow by 1/3 cycle.
+          gl.uniform1f(clock, (time + angle / 3) % TAU);
+          gl.uniform2f(rotation, Math.cos(angle), Math.sin(angle));
           gl.drawArrays(gl.TRIANGLES, 0, 3);
         };
       }
 
-      function resize() {
+      function setResolution() {
         if (!render) return;
         const w = canvas.clientWidth, h = canvas.clientHeight;
         const density = quality * Math.min(devicePixelRatio, 2, Math.sqrt(2100000 / (w * h)));
         canvas.width = Math.max(1, Math.round(w * density));
         canvas.height = Math.max(1, Math.round(h * density));
-        render();
       }
 
       function animate(now) {
         if (last !== undefined) {
           const dt = now - last;
-          advancePointer(Math.min(100, dt));
-          time = (time + Math.min(100, dt) / 1000) % (2 * Math.PI);
+          advanceOrbit(now, Math.min(0.064, dt / 1000));
           interval += dt;
           frames++;
           if (interval >= 1500) {
@@ -303,7 +293,7 @@
             const previous = quality;
             if (fps < 28) quality = Math.max(0.45, quality * 0.8);
             if (fps > 52) quality = Math.min(1, quality * 1.1);
-            if (previous !== quality) resize();
+            if (previous !== quality) setResolution();
             interval = frames = 0;
           }
         }
@@ -314,7 +304,11 @@
 
       function sync() {
         cancelAnimationFrame(frame);
-        if (paused || document.hidden) release();
+        if (paused || document.hidden) {
+          release();
+          targetAngle = angle;
+          velocity = 0;
+        }
         last = undefined;
         control.classList.toggle('paused', paused);
         control.title = paused ? '播放动画' : '暂停动画';
@@ -323,9 +317,8 @@
       }
       function fallback() {
         release();
-        pointer.fill(0);
-        focus.fill(0);
-        pulse[2] = 1.3;
+        targetAngle = angle;
+        velocity = 0;
         render = undefined;
         cancelAnimationFrame(frame);
         canvas.hidden = control.hidden = true;
@@ -337,7 +330,8 @@
           if (!gl) return fallback();
           render = createRenderer(gl);
           canvas.hidden = control.hidden = false;
-          resize();
+          setResolution();
+          render();
           poster.hidden = true;
           sync();
         } catch (error) {
@@ -348,7 +342,10 @@
       control.addEventListener('click', () => { paused = !paused; sync(); });
       document.addEventListener('visibilitychange', sync);
       motion.addEventListener('change', () => { paused = motion.matches; sync(); });
-      window.addEventListener('resize', resize);
+      window.addEventListener('resize', () => {
+        setResolution();
+        render?.();
+      });
       canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); fallback(); });
       canvas.addEventListener('webglcontextrestored', start);
       start();
