@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#030305">
     <link rel="preload" href="./fonts/space-age/space age.ttf" as="font" type="font/ttf" crossorigin>
+    <link rel="preload" href="./fonts/neuropol/Neuropol.otf" as="font" type="font/otf" crossorigin>
     <link rel="license" href="https://creativecommons.org/licenses/by-nc-sa/3.0/deed.zh-hans" title="Accretion by Xor · 改编自 jcponcemath · CC BY-NC-SA 3.0">
     <title>个人作品集</title>
     <style>
@@ -19,12 +20,19 @@
         descent-override: 22%;
         line-gap-override: 0%;
       }
+      @font-face {
+        font-family: "Neuropol";
+        src: url("./fonts/neuropol/Neuropol.otf") format("opentype");
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
       :root { color-scheme: dark; }
       body {
         margin: 0;
         background: #030305;
         color: #fff;
-        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-family: "Neuropol", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
       }
       main, canvas, .poster {
         position: fixed;
@@ -92,6 +100,16 @@
         cursor: pointer;
       }
       button:focus-visible { outline: 1px solid currentColor; outline-offset: 5px; }
+      /* One shared pulse drives shadow strength, independently of theme fades. */
+      @property --entry-glow {
+        syntax: "<number>";
+        inherits: true;
+        initial-value: .8;
+      }
+      @keyframes breathe {
+        0%, 100% { --entry-glow: .6; }
+        50% { --entry-glow: 1; }
+      }
       #explore {
         position: absolute;
         z-index: 1;
@@ -100,25 +118,42 @@
         transform: translateX(-50%);
         display: grid;
         justify-items: center;
-        row-gap: 10px;
-        padding: 12px 10px 6px;
-        font: 500 clamp(10px, .78vw, 13px)/1.25 "Segoe UI", sans-serif;
-        letter-spacing: .2em;
+        row-gap: 8px;
+        /* Keep the original label baseline and tap area with the shorter icon. */
+        padding: 12px 10px 23px;
+        font-size: min(4vw, clamp(11px, .84vw, 13px));
+        line-height: 1.15;
+        letter-spacing: .085em;
         white-space: nowrap;
-        color: rgb(255 255 255 / 80%);
-        text-shadow: 0 1px 5px #000;
+        color: #fff;
+        --entry-glow: .8;
+        animation: breathe 2.6s ease-in-out infinite;
+        text-shadow:
+          0 .07em .04em rgb(0 0 0 / 92%),
+          0 .125em .02em rgb(255 255 255 / calc(.33 * var(--entry-glow))),
+          0 .18em .14em rgb(0 0 0 / 82%),
+          0 0 .065em rgb(255 255 255 / calc(.9 * var(--entry-glow))),
+          0 0 .23em rgb(255 255 255 / calc(.72 * var(--entry-glow))),
+          0 0 .52em rgb(255 255 255 / calc(.48 * var(--entry-glow)));
         touch-action: manipulation;
       }
-      #explore:hover { color: white; }
       #explore span {
         grid-area: 1 / 1;
+        padding-inline-start: .085em;
         opacity: 0;
         transition: opacity 150ms ease;
         pointer-events: none;
       }
       #explore .selected { opacity: 1; transition: opacity 230ms ease 105ms; }
-      #explore svg { animation: drift 2.6s ease-in-out infinite; pointer-events: none; }
-      @keyframes drift { 50% { transform: translateY(4px); } }
+      #explore svg {
+        pointer-events: none;
+        overflow: visible;
+        filter:
+          drop-shadow(0 .75px .25px rgb(0 0 0 / 85%))
+          drop-shadow(0 .65px .25px rgb(255 255 255 / calc(.34 * var(--entry-glow))))
+          drop-shadow(0 0 1px rgb(255 255 255 / calc(.72 * var(--entry-glow))))
+          drop-shadow(0 0 3px rgb(255 255 255 / calc(.48 * var(--entry-glow))));
+      }
 
       /* Native scrolling belongs to the open work. The canvas stays in place. */
       #reader {
@@ -142,10 +177,11 @@
         gap: 0 5vw;
       }
       .project, .back {
-        font: 500 clamp(10px, .84vw, 14px)/1.4 "Segoe UI", sans-serif;
+        font-size: clamp(11px, .84vw, 14px);
+        line-height: 1.4;
         padding: 14px 0;
         min-height: 46px;
-        letter-spacing: .16em;
+        letter-spacing: .085em;
         color: rgb(255 255 255 / 80%);
         text-shadow: 0 1px 5px black;
         transition: color .2s;
@@ -157,7 +193,7 @@
         height: calc(90px + env(safe-area-inset-bottom));
         padding-bottom: calc(14px + env(safe-area-inset-bottom));
       }
-      .back::before { content: "↑"; display: block; font: 20px/1.5 sans-serif; }
+      .back::before { content: "↑"; display: block; font-size: 20px; line-height: 1.5; }
       #notes:not([hidden]) { background: #030305; padding-block: 4vh; }
       .note {
         display: grid;
@@ -174,7 +210,7 @@
         .note { grid-template-columns: 1fr; gap: 22px; }
       }
       @media (prefers-reduced-motion: reduce) {
-        #explore svg { animation: none; }
+        #explore { animation: none; }
         #explore span { transition: none !important; }
       }
     </style>
@@ -187,13 +223,13 @@
         <span>RAY</span>
         <span>PORTFOLIO</span>
       </h1>
-      <button id="explore" type="button" lang="en" aria-label="Explore works" aria-controls="reader">
+      <button id="explore" type="button" lang="en" aria-label="EXPLORE WORKS" aria-controls="reader">
         <span aria-hidden="true" class="selected">EXPLORE WORKS</span>
-        <span aria-hidden="true">EXPLORE COOKING GAME</span>
+        <span aria-hidden="true">The Monkey King's Omakase</span>
         <span aria-hidden="true">EXPLORE PROJECT</span>
-        <span aria-hidden="true">EXPLORE UE GAME</span>
-        <svg width="16" height="22" viewBox="0 0 16 22" aria-hidden="true">
-          <path d="M8 1v19m-6-6 6 6 6-6" stroke="currentColor" fill="none"/>
+        <span aria-hidden="true">Human like humans.</span>
+        <svg width="11" height="7" viewBox="0 0 11 7" aria-hidden="true">
+          <path d="M0 0H11L5.5 7Z" fill="currentColor"/>
         </svg>
       </button>
     </main>
