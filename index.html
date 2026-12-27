@@ -42,7 +42,7 @@
           mask-image: linear-gradient(transparent, black 15%, black 85%, transparent);
         }
       }
-      h1 {
+      h1, #workTitle {
         position: absolute;
         left: max(4vw, calc(16px + env(safe-area-inset-left)));
         top: max(calc(8vh - .06em), calc(12px + env(safe-area-inset-top)));
@@ -57,13 +57,13 @@
         font-kerning: normal;
         white-space: nowrap;
       }
-      h1 span {
+      h1 span, #workTitle span {
         /* R and P both have a 50/1000 em left bearing in Space Age. */
         margin-inline-start: -.05em;
         letter-spacing: .03em;
         transition: text-shadow 300ms cubic-bezier(.22, .61, .36, 1);
       }
-      h1 span + span { font-size: .625em; }
+      h1 span + span, #workTitle span + span { font-size: .625em; }
       h1 .lit {
         transition-duration: 200ms;
         --edge: clamp(1px, .017em, 2.5px);
@@ -83,6 +83,100 @@
         height: calc(92px + clamp(16px, 2.2vw, 40px) + env(safe-area-inset-bottom));
         background: linear-gradient(transparent, rgb(0 0 0 / 45%));
       }
+      button {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+      }
+      button:focus-visible { outline: 1px solid currentColor; outline-offset: 5px; }
+      #explore {
+        position: absolute;
+        z-index: 1;
+        bottom: calc(max(2.7vh, 12px) + env(safe-area-inset-bottom));
+        left: 50%;
+        transform: translateX(-50%);
+        display: grid;
+        justify-items: center;
+        row-gap: 10px;
+        padding: 12px 10px 6px;
+        font: 500 clamp(10px, .78vw, 13px)/1.25 "Segoe UI", sans-serif;
+        letter-spacing: .2em;
+        white-space: nowrap;
+        color: rgb(255 255 255 / 80%);
+        text-shadow: 0 1px 5px #000;
+        touch-action: manipulation;
+      }
+      #explore:hover { color: white; }
+      #explore span {
+        grid-area: 1 / 1;
+        opacity: 0;
+        transition: opacity 150ms ease;
+        pointer-events: none;
+      }
+      #explore .selected { opacity: 1; transition: opacity 230ms ease 105ms; }
+      #explore svg { animation: drift 2.6s ease-in-out infinite; pointer-events: none; }
+      @keyframes drift { 50% { transform: translateY(4px); } }
+
+      /* Native scrolling belongs to the open work. The canvas stays in place. */
+      #reader {
+        position: fixed;
+        inset: 0;
+        overflow: hidden auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
+        outline: none;
+      }
+      #reader[inert] { pointer-events: none; overflow: hidden; }
+      #sheet { height: 100%; }
+      #cover { position: relative; height: calc(100% - 90px - env(safe-area-inset-bottom)); }
+      #indexGrid, #notes { padding: 0 max(4vw, 18px); }
+      #indexGrid:not([hidden]) {
+        display: flex;
+        flex-wrap: wrap;
+        min-height: 90px;
+        align-items: center;
+        justify-content: center;
+        gap: 0 5vw;
+      }
+      .project, .back {
+        font: 500 clamp(10px, .84vw, 14px)/1.4 "Segoe UI", sans-serif;
+        padding: 14px 0;
+        min-height: 46px;
+        letter-spacing: .16em;
+        color: rgb(255 255 255 / 80%);
+        text-shadow: 0 1px 5px black;
+        transition: color .2s;
+      }
+      .project:hover, .back:hover { color: #fff; }
+      .back {
+        display: block;
+        margin: auto;
+        height: calc(90px + env(safe-area-inset-bottom));
+        padding-bottom: calc(14px + env(safe-area-inset-bottom));
+      }
+      .back::before { content: "↑"; display: block; font: 20px/1.5 sans-serif; }
+      #notes:not([hidden]) { background: #030305; padding-block: 4vh; }
+      .note {
+        display: grid;
+        grid-template-columns: 28% 1fr;
+        border-top: 1px solid #ffffff2b;
+        padding: clamp(30px, 5vw, 72px) 0;
+      }
+      .note h3 { font-size: 15px; font-weight: 400; letter-spacing: .1em; margin: 0; }
+      .note p { max-width: 36em; font-size: clamp(17px, 1.4vw, 24px); line-height: 1.9; margin: 0; }
+      .gallery { display: grid; gap: 2rem; }
+      .gallery :is(img,video) { width: 100%; display: block; }
+      @media (max-width: 650px) {
+        #indexGrid:not([hidden]) { flex-direction: column; }
+        .note { grid-template-columns: 1fr; gap: 22px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #explore svg { animation: none; }
+        #explore span { transition: none !important; }
+      }
     </style>
   </head>
   <body>
@@ -93,7 +187,26 @@
         <span>RAY</span>
         <span>PORTFOLIO</span>
       </h1>
+      <button id="explore" type="button" lang="en" aria-label="Explore works" aria-controls="reader">
+        <span aria-hidden="true" class="selected">EXPLORE WORKS</span>
+        <span aria-hidden="true">EXPLORE COOKING GAME</span>
+        <span aria-hidden="true">EXPLORE PROJECT</span>
+        <span aria-hidden="true">EXPLORE UE GAME</span>
+        <svg width="16" height="22" viewBox="0 0 16 22" aria-hidden="true">
+          <path d="M8 1v19m-6-6 6 6 6-6" stroke="currentColor" fill="none"/>
+        </svg>
+      </button>
     </main>
+    <section id="reader" tabindex="-1" aria-labelledby="workTitle" hidden inert>
+      <div id="sheet">
+        <div id="cover">
+          <h2 id="workTitle" lang="en"></h2>
+        </div>
+        <div id="indexGrid" lang="en" hidden></div>
+        <div id="notes" hidden></div>
+        <button type="button" class="back">返回黑洞首页</button>
+      </div>
+    </section>
     <script>
       // Observe the pointer without taking it away from the canvas.
       (() => {
@@ -107,7 +220,7 @@
         }
         const clear = () => highlight();
         window.addEventListener('pointermove', event => {
-          if (event.pointerType === 'touch') return clear();
+          if (event.pointerType === 'touch' || phase !== 'home') return clear();
           const { clientX: x, clientY: y } = event;
           highlight(lines.find(line => {
             const box = line.getBoundingClientRect();
@@ -156,6 +269,7 @@
         precision highp float;
         uniform vec2 size;
         uniform float clockTime;
+        uniform float zoom;
 
         // Map accumulated light to display intensity.
         vec3 tone(vec3 energy) {
@@ -360,7 +474,7 @@ ${sharedDisc}
         #endif
 
         void main() {
-          float lens = min(size.y, 1.5 * size.x);
+          float lens = min(size.y, 1.5 * size.x) * zoom;
           vec2 screen = (2.0 * gl_FragCoord.xy - size) / lens;
           vec3 ray = normalize(vec3(screen, 1.0));
           float depth = 0.0;
@@ -414,6 +528,7 @@ ${sharedDisc}
         uniform float clockTime;
         uniform float travel;
         uniform float styleProgress;
+        uniform float zoom;
         varying vec2 local;
         varying vec2 tile;
         varying vec4 tint;
@@ -512,7 +627,9 @@ ${sharedDisc}
           uv.x *= mix(1.0,.73+.38*traits.x,reveal);
           uv.x += reveal*(.09*flow.y+.06*flow.x)*uv.y;
           pos += spin*uv*sprite;
-          gl_Position = vec4(pos*lens/size,0.0,1.0);
+          // The front of the swarm crosses the camera faster than the distant dust.
+          float parallax = zoom + (zoom - 1.0) * .38 * z2;
+          gl_Position = vec4(pos*lens/size * parallax,0.0,1.0);
           local = vec2(corner.x*sign(seed.w-.5),-corner.y);
           float pose = floor(16.0*traits.z);
           tile = vec2(mod(pose,4.0),floor(pose*.25));
@@ -566,6 +683,8 @@ ${sharedDisc}
       const sensitivity = 0.70;
       // Only the signed angle of accepted samples can change material.
       let styleProgress = 0;
+      let activeTheme = 0, phase = 'home', entry = null;
+      let world = 0, previewMix = 0, cameraZoom = 1;
       let travel = 0, previousTime = time;
       let anchor = null;
       let targetTime = time, velocity = 0;
@@ -590,12 +709,13 @@ ${sharedDisc}
           styleProgress = Math.min(3, Math.max(0, styleProgress + turn / TAU));
           if (styleProgress < 1e-12) styleProgress = 0;
           if (styleProgress > 3 - 1e-12) styleProgress = 3;
+          selectTheme();
           targetTime += sensitivity * turn;
           lastTurn = performance.now();
         }
       }
       function track(event) {
-        if (!event.isPrimary || paused || !render || document.hidden) return;
+        if (phase !== 'home' || !event.isPrimary || paused || !render || document.hidden) return;
         const bounds = canvas.getBoundingClientRect();
         const samples = event.getCoalescedEvents?.();
         if (samples?.length) {
@@ -789,6 +909,7 @@ ${sharedDisc}
         const view = gl.getUniformLocation(program,'size');
         const clock = gl.getUniformLocation(program,'clockTime');
         const path = gl.getUniformLocation(program,'travel');
+        const lens = gl.getUniformLocation(program,'zoom');
         const progress = gl.getUniformLocation(program,'styleProgress');
         const texture = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -797,12 +918,13 @@ ${sharedDisc}
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
         gl.uniform1i(gl.getUniformLocation(program,'figures'),0);
-        return (travel) => {
+        return (travel, material) => {
           gl.useProgram(program);
           gl.uniform2f(view,canvas.width,canvas.height);
           gl.uniform1f(clock,time);
           gl.uniform1f(path,travel);
-          gl.uniform1f(progress,styleProgress);
+          gl.uniform1f(progress,material);
+          gl.uniform1f(lens,cameraZoom);
           gl.bindBuffer(gl.ARRAY_BUFFER,corners);
           gl.enableVertexAttribArray(corner);
           gl.vertexAttribPointer(corner,2,gl.FLOAT,false,ext ? 0 : 40,0);
@@ -839,7 +961,8 @@ ${sharedDisc}
         const size = gl.getUniformLocation(program,'size');
         const clock = gl.getUniformLocation(program,'clockTime');
         const progress = gl.getUniformLocation(program,'styleProgress');
-        return () => {
+        const lens = gl.getUniformLocation(program,'zoom');
+        return (material) => {
           gl.useProgram(program);
           gl.bindBuffer(gl.ARRAY_BUFFER,screen);
           gl.enableVertexAttribArray(point);
@@ -847,7 +970,8 @@ ${sharedDisc}
           gl.viewport(0,0,canvas.width,canvas.height);
           gl.uniform2f(size,canvas.width,canvas.height);
           gl.uniform1f(clock,time);
-          if (progress !== null) gl.uniform1f(progress,styleProgress);
+          if (progress !== null) gl.uniform1f(progress,material);
+          gl.uniform1f(lens,cameraZoom);
           gl.drawArrays(gl.TRIANGLES,0,3);
         };
       }
@@ -857,13 +981,15 @@ ${sharedDisc}
         const materials = screenPass(gl,'#define MATERIALS\n'+fragment);
         const swarm = createSwarm(gl);
         return () => {
+          // Selecting a work from the overview never moves the pointer's angle.
+          const material = styleProgress + (world - styleProgress) * previewMix;
           // Recover continuous travel from the same clock across its periodic wrap.
           const delta = time - previousTime;
           travel += delta - TAU*Math.round(delta/TAU);
           previousTime = time;
-          if (styleProgress === 0) return original();
-          materials();
-          swarm(travel);
+          if (material === 0) return original(material);
+          materials(material);
+          swarm(travel,material);
         };
       }
 
@@ -937,6 +1063,215 @@ ${sharedDisc}
       });
       canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); fallback(); });
       canvas.addEventListener('webglcontextrestored', start);
+
+      // Edit the four worlds here. Empty sections stay out of the published layout.
+      // Gallery entries accept { image, alt } or { video, poster, alt }.
+      const works = [
+        { title: 'WORKS',        intro: '', concept: '', process: '', gallery: [] },
+        { title: 'COOKING GAME', intro: '', concept: '', process: '', gallery: [] },
+        { title: 'PROJECT',      intro: '', concept: '', process: '', gallery: [] },
+        { title: 'UE GAME',      intro: '', concept: '', process: '', gallery: [] }
+      ];
+
+      const home = document.querySelector('main');
+      const wordmark = home.querySelector('h1');
+      const explore = document.querySelector('#explore');
+      const labels = explore.querySelectorAll('span');
+      const reader = document.querySelector('#reader');
+      const sheet = reader.querySelector('#sheet');
+      const indexGrid = reader.querySelector('#indexGrid');
+      const notes = reader.querySelector('#notes');
+
+      function selectTheme() {
+        // Adjacent smoothstep weights cross at n + 0.5. Ignore tiny reversals there.
+        let next = activeTheme;
+        while (next < 3 && styleProgress >= next + .53) next++;
+        while (next > 0 && styleProgress <= next - .53) next--;
+        if (next === activeTheme) return;
+        labels[activeTheme].classList.remove('selected');
+        activeTheme = next;
+        labels[next].classList.add('selected');
+        explore.setAttribute('aria-label', labels[next].textContent);
+      }
+
+      function element(tag, className, text) {
+        const node = document.createElement(tag);
+        node.className = className;
+        if (text) node.textContent = text;
+        return node;
+      }
+
+      works.forEach(({title}, id) => {
+        if (!id) return;
+        const link = element('button', 'project', title);
+        link.type = 'button';
+        link.addEventListener('click', () => openFromIndex(id));
+        indexGrid.append(link);
+      });
+
+      function showWorld(id) {
+        const work = works[id];
+        world = id;
+        const title = reader.querySelector('#workTitle');
+        title.replaceChildren(...work.title.split(' ').map(part => element('span', '', part)));
+        title.setAttribute('aria-label', work.title);
+        indexGrid.hidden = id !== 0;
+        notes.replaceChildren();
+        for (const [label, text] of [
+          ['项目介绍', work.intro], [id === 2 ? '视觉设计' : '游戏玩法', work.concept],
+          ['制作过程', work.process], ['影像展示', work.gallery.length]
+        ]) {
+          if (!text) continue;
+          const row = element('section', 'note');
+          row.append(element('h3', '', label));
+          if (typeof text === 'string') row.append(element('p', '', text));
+          else {
+            const gallery = element('div', 'gallery');
+            for (const item of work.gallery) {
+              const media = element(item.image ? 'img' : 'video', '');
+              if (item.image) {
+                media.loading = 'lazy';
+                media.alt = item.alt;
+              } else {
+                media.controls = media.playsInline = true;
+                media.preload = 'metadata';
+                if (item.poster) media.poster = item.poster;
+                media.setAttribute('aria-label', item.alt);
+              }
+              media.src = item.image || item.video;
+              gallery.append(media);
+            }
+            row.append(gallery);
+          }
+          notes.append(row);
+        }
+        notes.hidden = !notes.childElementCount;
+        reader.scrollTop = 0;
+      }
+
+      function smooth(start, end, value) {
+        const x = Math.min(1, Math.max(0, (value - start) / (end - start)));
+        return x*x*(3 - 2*x);
+      }
+      function transition(duration, draw, done) {
+        if (motion.matches) { draw(1); done(); return; }
+        const startAt = performance.now();
+        draw(0);
+        function step(now) {
+          const t = Math.max(0, Math.min(1, (now - startAt) / duration));
+          draw(t);
+          if (t < 1) requestAnimationFrame(step);
+          else done();
+        }
+        requestAnimationFrame(step);
+      }
+
+      // A centred dolly in both directions. At either rest position the lens
+      // and all particle coordinates exactly match the original composition.
+      function zoomThrough(k) {
+        cameraZoom = 1 + 1.1 * Math.sin(Math.PI * k) ** 2;
+        if (!render) poster.style.transform = 'scale(' + cameraZoom + ')';
+      }
+
+      function fly(t) {
+        zoomThrough(smooth(0, 1, t));
+        if (entry.theme === 0 && world) previewMix = smooth(.08, .86, t);
+        wordmark.style.opacity = explore.style.opacity = 1 - smooth(0, .42, t);
+        sheet.style.opacity = smooth(.40, 1, t);
+      }
+
+      function ready() {
+        phase = 'detail';
+        home.inert = true;
+        reader.inert = false;
+        reader.focus({preventScroll: true});
+        if (paused) render?.();
+      }
+
+      function enter() {
+        if (phase !== 'home') return;
+        entry = { theme: activeTheme, progress: styleProgress };
+        phase = 'entering';
+        release();
+        reader.hidden = false;
+        showWorld(entry.theme);
+        transition(760, fly, ready);
+      }
+
+      function openFromIndex(id) {
+        if (phase !== 'detail' || entry.theme !== 0 || indexGrid.hidden) return;
+        phase = 'entering';
+        reader.inert = true;
+        transition(180, t => { sheet.style.opacity = 1 - smooth(0,1,t); }, () => {
+          showWorld(id);
+          transition(620, t => {
+            previewMix = smooth(0, 1, t);
+            zoomThrough(previewMix);
+            sheet.style.opacity = smooth(.25,1,t);
+          }, ready);
+        });
+      }
+
+      function leave() {
+        if (phase !== 'detail') return;
+        phase = 'returning';
+        reader.inert = true;
+        home.inert = false;
+        const restore = () => {
+          styleProgress = entry.progress;
+          activeTheme = entry.theme;
+          previewMix = 0;
+          cameraZoom = 1;
+          reader.hidden = true;
+          entry = null;
+          release();
+          phase = 'home';
+          if (paused) render?.();
+          explore.focus({preventScroll: true});
+        };
+        const reverse = () => transition(760, t => fly(1 - t), restore);
+        const offset = reader.scrollTop;
+        if (offset <= 1) reverse();
+        else transition(340, t => { reader.scrollTop = offset * (1 - smooth(0, 1, t)); }, reverse);
+      }
+
+      explore.addEventListener('click', enter);
+      reader.querySelector('.back').addEventListener('click', leave);
+      let lastWheel = -Infinity, blockTail = false, startedAtTop = false;
+      function wheel(event) {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY ||
+            Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+        const now = performance.now();
+        const fresh = now - lastWheel > 155;
+        lastWheel = now;
+        if (fresh) {
+          blockTail = false;
+          startedAtTop = reader.scrollTop <= 1;
+        }
+        if (phase === 'detail' && !blockTail) {
+          // Native scrolling, including the event that first takes us to the top.
+          if (event.deltaY > 0 || reader.scrollTop > 1 || !startedAtTop) return;
+        }
+        if (event.cancelable) event.preventDefault();
+        if (blockTail || (phase !== 'home' && phase !== 'detail')) return;
+        const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1);
+        if (Math.abs(delta) < 1) return;
+        if (phase === 'home' && delta > 0) { blockTail = true; enter(); }
+        else if (phase === 'detail' && delta < 0) { blockTail = true; leave(); }
+      }
+      home.addEventListener('wheel', wheel, {passive: false});
+      reader.addEventListener('wheel', wheel, {passive: false});
+      window.addEventListener('keydown', event => {
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+        if (phase === 'home' && ['PageDown','ArrowDown',' '].includes(event.key)) {
+          event.preventDefault();
+          enter();
+        } else if (phase === 'detail' && (event.key === 'Escape' ||
+                   (reader.scrollTop <= 1 && ['PageUp','ArrowUp'].includes(event.key)))) {
+          event.preventDefault();
+          leave();
+        }
+      });
       start();
     </script>
   </body>
