@@ -72,6 +72,10 @@
         transition: text-shadow 300ms cubic-bezier(.22, .61, .36, 1);
       }
       h1 span + span, #workTitle span + span { font-size: .625em; }
+      #workTitle:lang(zh-CN) {
+        font: 400 min(6vw, 9vh)/1.15 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        text-shadow: 0 1px 6px #000;
+      }
       h1 .lit {
         transition-duration: 200ms;
         --edge: clamp(1px, .017em, 2.5px);
@@ -228,6 +232,7 @@
         <span aria-hidden="true">The Monkey King's Omakase</span>
         <span aria-hidden="true">EXPLORE PROJECT</span>
         <span aria-hidden="true">Human like humans.</span>
+        <span aria-hidden="true" lang="zh-CN">大杂烩·洇墨锅沿</span>
         <svg width="11" height="7" viewBox="0 0 11 7" aria-hidden="true">
           <path d="M0 0H11L5.5 7Z" fill="currentColor"/>
         </svg>
@@ -421,6 +426,17 @@ ${sharedDisc}
           float wall = .009 + .175*bell((u-.71)/.30) + .045*flux;
           float light = mix(wall*(.6+mist),veil,glow);
           light += .14*soft*bell((u-.62)/.28) + .038*(grain-.5);
+          if (styleProgress > 3.0) {
+            // Wind the backlight out of the well along its existing flow lines.
+            float d = smoothstep(3.0,4.0,styleProgress);
+            float roll = smoothstep(0.0,.32,d);
+            float wave = sin(3.0*atan(p.y,p.x)-r*24.0+clockTime*2.0+strain);
+            float hollow = r+roll*(.024*wave+.036*strain+.044*(mist-.5));
+            float edge = .24*roll;
+            light *= 1.0-.98*roll*(1.0-smoothstep(edge-.09,edge+.04,hollow));
+            light += .22*roll*bell((hollow-edge)/.05)*(.5+.5*wave);
+            light *= 1.0-.56*smoothstep(.08,.46,d)*smoothstep(.36,.86,u);
+          }
           return vec3(.927,.95,1.0)*light;
         }
         // Value noise on a cylinder. Interpolate across the last angular cell so a
@@ -653,6 +669,21 @@ ${sharedDisc}
           bodyAlpha *= mix(1.0,.18+.82*smoothstep(.22,.45,wallR),fallen);
           bodyAlpha = mix(bodyAlpha,.94,escape*smoothstep(.20,.33,wallR));
           tint = vec4(mix(rgb,soot,reveal),paint*mix(alpha,bodyAlpha,reveal));
+          if (styleProgress > 3.0) {
+            // Erode distant bodies first. Each fleck keeps the same seed and orbit.
+            float d = smoothstep(3.0,4.0,styleProgress);
+            float start = .015+.39*seed.z+.15*z;
+            float split = smoothstep(start,start+.18,d);
+            float drift = smoothstep(start,start+.38,d);
+            theta -= drift*(.53+.26*flow.x);
+            r = mix(r,.49+.29*seed.x+.12*flow.z,drift);
+            pos = vec2(cos(theta),sin(theta))*r;
+            sprite = mix(sprite,max(px*2.2,.006+.027*traits.y),split);
+            tint.rgb = mix(tint.rgb,vec3(.019+.087*traits.z),split);
+            tint.a *= (1.0-smoothstep(.34,.84,d))*(1.0-.78*drift);
+            sky *= 1.0-split;
+            reveal *= 1.0-split;
+          }
 
           // The atlas is mirrored per figure. Each plane rolls and shears independently.
           float roll = theta + 1.15*flow.x*.2;
@@ -742,9 +773,9 @@ ${sharedDisc}
         // Integrate signed increments so crossing the angle seam never reverses it.
         const turn = Math.atan2(cross, dot);
         if (turn !== 0) {
-          styleProgress = Math.min(3, Math.max(0, styleProgress + turn / TAU));
-          if (styleProgress < 1e-12) styleProgress = 0;
-          if (styleProgress > 3 - 1e-12) styleProgress = 3;
+          styleProgress = Math.min(works.length-1, Math.max(0, styleProgress + turn / TAU));
+          const nearest = Math.round(styleProgress);
+          if (Math.abs(styleProgress-nearest) < 1e-12) styleProgress = nearest;
           selectTheme();
           targetTime += sensitivity * turn;
           lastTurn = performance.now();
@@ -1016,17 +1047,42 @@ ${sharedDisc}
         const original = screenPass(gl,fragment);
         const materials = screenPass(gl,'#define MATERIALS\n'+fragment);
         const swarm = createSwarm(gl);
-        return () => {
+        let wok, waiting = false, loadedAt = -Infinity;
+        function draw() {
           // Selecting a work from the overview never moves the pointer's angle.
-          const material = styleProgress + (world - styleProgress) * previewMix;
+          let material = styleProgress + (world - styleProgress) * previewMix;
           // Recover continuous travel from the same clock across its periodic wrap.
           const delta = time - previousTime;
           travel += delta - TAU*Math.round(delta/TAU);
           previousTime = time;
+          waiting = material > 3 && !wok;
           if (material === 0) return original(material);
-          materials(material);
-          swarm(travel,material);
+          if (material <= 3 || !wok) {
+            materials(Math.min(material,3));
+            return swarm(travel,Math.min(material,3));
+          }
+          // If a cold download finished during the fourth turn, reveal only
+          // the already selected portion. Never write back to the input angle.
+          if (loadedAt !== -Infinity) {
+            const ready = smooth(0,420,performance.now()-loadedAt);
+            if (ready === 1) loadedAt = -Infinity;
+            else material = 3 + (material-3)*ready;
+          }
+          const d = smooth(3,4,material);
+          if (d < .82) materials(material);
+          // The four-second loop advances with the signed, unwrapped flow,
+          // even at both ends of the material range and during a camera move.
+          const cycle = travel / 4 + .15;
+          wok(cycle-Math.floor(cycle), d, cameraZoom, swarm, travel, material);
+        }
+        draw.prepareWok = () => {
+          if (wok || gl.isContextLost()) return;
+          wok = createWok(gl);
+          if (waiting && !paused) loadedAt = performance.now();
+          if (paused) draw();
         };
+        if (typeof createWok === 'function' && createWok.ready) draw.prepareWok();
+        return draw;
       }
 
       function setResolution() {
@@ -1078,7 +1134,7 @@ ${sharedDisc}
       }
       function start() {
         try {
-          const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false });
+          const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: true });
           if (!gl) return fallback();
           render = createRenderer(gl);
           canvas.hidden = false;
@@ -1100,13 +1156,14 @@ ${sharedDisc}
       canvas.addEventListener('webglcontextlost', event => { event.preventDefault(); fallback(); });
       canvas.addEventListener('webglcontextrestored', start);
 
-      // Edit the four worlds here. Empty sections stay out of the published layout.
+      // Edit the worlds here. Empty sections stay out of the published layout.
       // Gallery entries accept { image, alt } or { video, poster, alt }.
       const works = [
         { title: 'WORKS',        intro: '', concept: '', process: '', gallery: [] },
         { title: 'COOKING GAME', intro: '', concept: '', process: '', gallery: [] },
         { title: 'PROJECT',      intro: '', concept: '', process: '', gallery: [] },
-        { title: 'UE GAME',      intro: '', concept: '', process: '', gallery: [] }
+        { title: 'UE GAME',      intro: '', concept: '', process: '', gallery: [] },
+        { title: '大杂烩·洇墨锅沿', lang: 'zh-CN', intro: '', concept: '', process: '', gallery: [] }
       ];
 
       const home = document.querySelector('main');
@@ -1121,12 +1178,13 @@ ${sharedDisc}
       function selectTheme() {
         // Adjacent smoothstep weights cross at n + 0.5. Ignore tiny reversals there.
         let next = activeTheme;
-        while (next < 3 && styleProgress >= next + .53) next++;
+        while (next < works.length-1 && styleProgress >= next + .53) next++;
         while (next > 0 && styleProgress <= next - .53) next--;
         if (next === activeTheme) return;
         labels[activeTheme].classList.remove('selected');
         activeTheme = next;
         labels[next].classList.add('selected');
+        explore.lang = works[next].lang || 'en';
         explore.setAttribute('aria-label', labels[next].textContent);
       }
 
@@ -1137,9 +1195,10 @@ ${sharedDisc}
         return node;
       }
 
-      works.forEach(({title}, id) => {
+      works.forEach(({title, lang}, id) => {
         if (!id) return;
         const link = element('button', 'project', title);
+        if (lang) link.lang = lang;
         link.type = 'button';
         link.addEventListener('click', () => openFromIndex(id));
         indexGrid.append(link);
@@ -1149,6 +1208,7 @@ ${sharedDisc}
         const work = works[id];
         world = id;
         const title = reader.querySelector('#workTitle');
+        title.lang = work.lang || 'en';
         title.replaceChildren(...work.title.split(' ').map(part => element('span', '', part)));
         title.setAttribute('aria-label', work.title);
         indexGrid.hidden = id !== 0;
@@ -1310,5 +1370,6 @@ ${sharedDisc}
       });
       start();
     </script>
+    <script src="./wok/layers.js" async fetchpriority="low"></script>
   </body>
 </html>
