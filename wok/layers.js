@@ -159,13 +159,94 @@ function createWok(gl) {
   const quad=upload(gl,new Float32Array([-1,-1,3,-1,-1,3]));
   const pan=link(gl,vertex,`
     precision highp float;
-    uniform sampler2D iron;
+    uniform sampler2D iron, paper;
     uniform vec4 view;
     uniform float span;
+    uniform vec2 size;
+    ${sharedDisc}
+
+    // The last two channels repeat every eight cells horizontally, so the
+    // brush travels outwards for the whole cycle, including across its seam.
+    vec2 brushNoise(vec2 q) {
+      vec2 f=fract(q);
+      return texture2D(paper,(floor(q)+f*f*(3.-2.*f)+.5)/128.).ba*2.-1.;
+    }
+    vec3 inkFire(vec2 v, float phase, float d) {
+      float r=length(v), x=abs(v.x), side=sign(v.x);
+      if (d<=.38 || r<.49 || abs(v.y)>.97) return vec3(0.);
+      float reach=smoothstep(.4,1.,d);
+      float run=max(0.,x-.48);
+      float front=.42+reach*(max(.72,size.x/span-.43)+.32);
+      if (x>front+.28) return vec3(0.);
+      // Both sides follow the same tilted accretion plane as the first theme.
+      // Near the bowl the brush wraps under the lip, then opens into a fork.
+      vec3 ray=normalize(vec3(v.x,-v.y,1.));
+      vec3 flow=sin(disc(vec3(.1)+12.*ray,12.,phase+1.5));
+      float sweep=side*(.10*sin(3.3*run+.65+.44*sin(phase))
+                         +.035*sin(7.4*run-phase+1.5));
+      float y=v.y-sweep+.029*flow.x;
+      float along=run*3.4-phase*(8./6.28318530718);
+      vec2 path=vec2(along,y*5.7+side*19.);
+      vec2 curl=brushNoise(path+vec2(.22*sin(phase+3.*run),.48*cos(phase-run)));
+      vec2 wash=brushNoise(2.*path+.85*curl+vec2(.2*flow.y,1.8));
+      vec2 hairs=brushNoise(4.*path+vec2(.64,1.93)*curl+.69*wash);
+      vec2 dry=brushNoise(8.*path+1.36*wash+1.1*hairs);
+      float tooth=texture2D(paper,(floor(v*520.)+.5)/128.).r-.5;
+      float eddy=.089*curl.x+.039*wash.y+.013*hairs.x+.005*dry.y;
+      float wick=y+eddy;
+      float split=side*(.05+.39*smoothstep(.06,1.55,run));
+      float tail=wick-split*(.77+.37*sin(4.8*run-phase+side)+.3*curl.y);
+      float lick=wick+.165+.15*sin(3.5*run-phase+.6*side)+.068*curl.x;
+      float root=exp(-3.7*run);
+      // The falling edge tears into fine forks. On the upper edge the
+      // pigment is swept out and up, leaving tapering unpainted gaps.
+      float lift=max(-wick,0.);
+      vec2 tongues=brushNoise(vec2(2.*along-5.6*lift+.52*curl.y+.19*wash.y,
+                                   side*9.+2.6*lift+.45*wash.x+.28*hairs.y));
+      float flame=.114+.069*root+.054*curl.y+.028*wash.x-abs(wick);
+      float fork=.045+.063*curl.x+.037*wash.x-abs(tail);
+      float rise=.041+.059*curl.y+.038*wash.y-abs(lick);
+      float tips=.056+(.29+.12*root)*smoothstep(-.36,1.,tongues.x)
+                   +.04*wash.x-abs(wick)-max(0.,wick)*2.9;
+      float band=max(max(flame,tips*.72),max(fork,rise));
+      // A radial stroke catches on the iron and joins the long lateral flames.
+      float rim=.082-abs(r-.595+.058*curl.x+.021*wash.x)
+                -.26*smoothstep(.27,.73,abs(v.y));
+      float pool=max(band,rim);
+      float gate=smoothstep(.38,.68,d)*smoothstep(.49,.605,r)
+                *smoothstep(.10,.55,x)*(1.-smoothstep(.63,.97,abs(v.y)))
+                *(1.-smoothstep(front-.24,front+.19,x+.07*wash.y));
+      vec2 streak=brushNoise(vec2(2.*along+.37*wash.x,
+                                  39.*wick+.74*curl.x+.41*hairs.y));
+      vec2 bristle=brushNoise(vec2(4.*along+.48*hairs.x,108.*wick+.64*streak.y));
+      float grain=.014*hairs.y+.012*dry.x+.023*tooth+.01*bristle.y;
+      float pigment=pool+grain;
+      float seam=.46+.37*wash.x+.19*hairs.y+.26*streak.x+.13*bristle.x;
+      float fire=smoothstep(-.018,.031,pigment);
+      float wet=smoothstep(-.16,.062,pool+.032*curl.y+.026*hairs.x);
+      float heat=max(max(flame,1.21*fork),max(1.1*rise,.52*tips))
+                 +.046*wash.y+.049*streak.x+.019*bristle.y+grain;
+      float light=smoothstep(.081,.164,heat);
+      float splitBrush=smoothstep(.025,.225,seam+.13*light);
+      vec3 flameColor=mix(vec3(.76,.041,.019),vec3(1.,.27,.027),smoothstep(.01,.105,heat));
+      flameColor=mix(flameColor,vec3(1.,.749,.218),light);
+      float ivory=smoothstep(.148,.221,heat+.041*bristle.x+.037*hairs.x);
+      flameColor=mix(flameColor,vec3(1.,.963,.841),ivory);
+      float bleed=smoothstep(-.1,.012,pigment+.03*streak.y);
+      vec3 soot=mix(vec3(.127,.106,.103),vec3(.43,.045,.016),bleed)
+                *wet*(.74+.34*curl.y+.24*hairs.x+.125*tooth);
+      vec3 color=mix(soot,flameColor,fire*splitBrush*(.93+.11*bristle.x+.096*tooth));
+      return gate*color;
+    }
     void main() {
       float d=view.w, phase=view.z;
       vec2 p=(gl_FragCoord.xy-view.xy)*vec2(1.,-1.)/span;
       float r=length(p)*1840.;
+      vec3 flames=inkFire(2.*p,phase,d);
+      if (r>735.) {
+        gl_FragColor=vec4(flames,smoothstep(.26,.72,d));
+        return;
+      }
       float phi=atan(p.y,p.x+.000001)-phase;
       float roll=phi+5.86*pow(max(0.,(r-51.)/408.),.59);
       float brush=sin(4.*roll)+.45*cos(11.*phi+.056*r)+.16*sin(21.*phi+.185*r);
@@ -175,10 +256,6 @@ function createWok(gl) {
       float onset=.143+.215*smoothstep(48.,430.,r)-.195*lip
                  +.046*brush+.061*smoothstep(529.,672.,r);
       float alpha=smoothstep(max(.018,onset),onset+.232,d);
-      if (r>735.) {
-        gl_FragColor=vec4(0.,0.,0.,smoothstep(.26,.72,d));
-        return;
-      }
       vec4 tex=texture2D(iron,p+.5);
       vec3 surface=tex.rgb*tex.a;
       float t=r/478.;
@@ -196,12 +273,15 @@ function createWok(gl) {
       float tide=(1.-smoothstep(.48,.88,d))*smoothstep(.06,.33,d);
       surface+=vec3(.22,.235,.25)*tide*(.55+.28*brush)*smoothstep(320.,510.,r)
               *(1.-smoothstep(525.,731.,r+brush*42.));
+      surface+=flames*(1.-.94*tex.a);
       alpha=mix(smoothstep(.26,.72,d),alpha,1.-smoothstep(624.,735.,r));
       gl_FragColor=vec4(surface,alpha);
     }`);
   const point=gl.getAttribLocation(pan,'point');
   const view=gl.getUniformLocation(pan,'view'),span=gl.getUniformLocation(pan,'span');
+  const screenSize=gl.getUniformLocation(pan,'size');
   gl.uniform1i(gl.getUniformLocation(pan,'iron'),1);
+  gl.uniform1i(gl.getUniformLocation(pan,'paper'),4);
   function paintPan(p,d,fit,w,h) {
     gl.viewport(0,0,w,h);
     gl.useProgram(pan);
@@ -209,6 +289,7 @@ function createWok(gl) {
     gl.bindTexture(gl.TEXTURE_2D,rimTex);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform4f(view,w*.5,h*.5,p*tau,d);
+    gl.uniform2f(screenSize,w,h);
     gl.uniform1f(span,fit);
     gl.bindBuffer(gl.ARRAY_BUFFER,quad);
     gl.enableVertexAttribArray(point);
@@ -305,7 +386,12 @@ function createWok(gl) {
     void main(){
       vec2 v=gl_PointCoord*2.-1.;
       float r=length(v);
-      if (opacity>0.) {
+      if (opacity < -1.) {
+        float side=sign(gl_FragCoord.x-bowl.x);
+        float ember=length(vec2(v.x,1.83*(v.y+.42*side*v.x)));
+        vec3 spark=mix(vec3(1.,.85,.47),vec3(1.,.19,.037),smoothstep(.08,.88,ember));
+        gl_FragColor=vec4(spark,(-opacity-1.)*(1.-smoothstep(.32,1.,ember)));
+      } else if (opacity>0.) {
         float edge=length(gl_FragCoord.xy-bowl.xy)/bowl.z;
         float density=(1.-smoothstep(.08,1.,r))*(1.-smoothstep(.245,.281,edge));
         gl_FragColor=vec4(.093,.022,.005,density*opacity);
@@ -315,7 +401,7 @@ function createWok(gl) {
     }`);
   const mark=gl.getAttribLocation(drops,'mark');
   const lens=gl.getUniformLocation(drops,'lens'),bowl=gl.getUniformLocation(drops,'bowl');
-  const marks=new Float32Array(4*(plan.length+104));
+  const marks=new Float32Array(4*(plan.length+104+128));
   const points=gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,points);
   gl.bufferData(gl.ARRAY_BUFFER,marks.byteLength,gl.DYNAMIC_DRAW);
@@ -341,6 +427,24 @@ function createWok(gl) {
       marks[at++]=radius*sin(angle);
       marks[at++]=2.+6.5*seed*arc;
       marks[at++]=-.62*arc*arc*smooth(.452,.77,d);
+    }
+    // Small, broken flecks of hot ink shear off the two wakes. Their
+    // trajectories and lift are periodic in the same signed four-second loop.
+    const extent=max(350,920*w/fit-594);
+    for (let i=0;i<128;i++) {
+      const side=i%2?1:-1, grain=fract(i*.72361);
+      const age=fract(p*(1+i%3)+i*.618034);
+      const arc=sin(PI*age), drag=age*(.85+.41*grain);
+      const x=590+extent*drag, spin=tau*p;
+      const y=side*93*sin(3.3*(x/920-.48)+.65+.44*sin(spin))
+              +(.16-.89*grain)*420*(.38+.75*age)
+              +53*cos(i*5.83+spin+age*5.)+116*sin(i*4.3)*arc;
+      const lit=smooth(.47,.72,d)*smooth(.16+.72*drag,.5+.72*drag,smooth(.4,1,d));
+      if(lit*arc<.003) continue;
+      marks[at++]=x*side;
+      marks[at++]=y;
+      marks[at++]=7.+14*fract(i*.8653)**3;
+      marks[at++]=-1.-lit*arc*(.62+.38*grain);
     }
     gl.useProgram(drops);
     gl.uniform3f(lens,2*fit/world/w,-2*fit/world/h,fit/world);
@@ -549,6 +653,13 @@ function createSteam(gl) {
   for (let lane=0;lane<2;lane++) for(let i=lane;i<grain.length;i+=4){
     seed=(Math.imul(1664525,seed)+1013904223)>>>0;
     grain[i]=Math.round(seed*255/4294967296);
+  }
+  // Preserve the steam's original RG field. BA holds a tileable pair of
+  // independent brush fields for the lateral fire, sharing the same texture.
+  for(let i=0;i<128*128;i++){
+    const source=4*(i-(i%128)+i%8);
+    grain[i*4+2]=grain[source];
+    grain[i*4+3]=grain[source+1];
   }
   const noise=texture(4,'grain',128,grain,gl.REPEAT);
   const ink=texture(3,'field',side,null,gl.CLAMP_TO_EDGE);
