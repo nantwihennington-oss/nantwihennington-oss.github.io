@@ -498,11 +498,11 @@ function createWok(gl) {
     gl.drawArrays(gl.POINTS,0,at/4);
     gl.disableVertexAttribArray(mark);
   }
-  function toss(p,d,fit,w,h) {
-    const list=poses(p).sort((a,b)=>a.z-b.z);
+  function toss(foodPhase,effectPhase,d,fit,w,h) {
+    const list=poses(foodPhase).sort((a,b)=>a.z-b.z);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
-    washes(list,p,d,fit,w,h);
+    washes(list,effectPhase,d,fit,w,h);
     gl.useProgram(bodies);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D,foodTex);
@@ -537,8 +537,11 @@ function createWok(gl) {
     const fit=(lens+(min(lens,1.08*w)-lens)*smooth(.08,.85,d))*zoom;
     paintPan(p,d,fit,w,h);
     if (d<.84) swarm(travel,material);
-    if (d>.452) toss(p,d,fit,w,h);
-    steam(p,d,zoom,fit);
+    // Retime the original food and steam paths together. Wrap after scaling
+    // signed travel so crossing the pan's four-second seam never resets them.
+    const cookingPhase=fract(travel/8+.15);
+    if (d>.452) toss(cookingPhase,p,d,fit,w,h);
+    steam(cookingPhase,d,zoom,fit);
   };
 }
 
