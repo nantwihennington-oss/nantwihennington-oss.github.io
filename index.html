@@ -753,6 +753,7 @@ ${sharedDisc}
       let activeTheme = 0, phase = 'home', entry = null;
       let world = 0, previewMix = 0, cameraZoom = 1;
       let travel = 0, previousTime = time;
+      let autoTravel = 0, autoTarget = 0, autoVelocity = 0;
       let anchor = null;
       let targetTime = time, velocity = 0;
       let lastTurn = -Infinity;
@@ -799,7 +800,10 @@ ${sharedDisc}
         // 60 Hz pointer samples on faster screens and timer rounding on slower ones.
         const inputWindowMs = Math.max(22, elapsedMs + 1);
         const dt = Math.min(0.064, elapsedMs / 1000);
-        if (now - lastTurn >= inputWindowMs) targetTime += dt;
+        if (now - lastTurn >= inputWindowMs) {
+          targetTime += dt;
+          autoTarget += dt;
+        }
 
         // Carry the current velocity through the handover, even in reverse.
         const omega = 24;
@@ -812,6 +816,13 @@ ${sharedDisc}
           time = targetTime;
           velocity = 0;
         }
+
+        // Filter autoplay alone with the same spring. The difference from
+        // travel includes the pointer's inertia even after autoplay resumes.
+        const autoError = autoTravel - autoTarget;
+        const autoSlope = autoVelocity + omega * autoError;
+        autoTravel = autoTarget + (autoError + autoSlope * dt) * decay;
+        autoVelocity = (autoVelocity - omega * autoSlope * dt) * decay;
 
         // Rebase both values together to keep the signed distance across 0 intact.
         const wrap = TAU * Math.floor(time / TAU);
@@ -1073,7 +1084,7 @@ ${sharedDisc}
           // The four-second loop advances with the signed, unwrapped flow,
           // even at both ends of the material range and during a camera move.
           const cycle = travel / 4 + .15;
-          wok(cycle-Math.floor(cycle), d, cameraZoom, swarm, travel, material);
+          wok(cycle-Math.floor(cycle), d, cameraZoom, swarm, travel, material, autoTravel);
         }
         draw.prepareWok = () => {
           if (wok || gl.isContextLost()) return;
@@ -1113,20 +1124,20 @@ ${sharedDisc}
         frame = requestAnimationFrame(animate);
       }
 
+      function stopFlow() {
+        release();
+        targetTime = time;
+        autoTarget = autoTravel;
+        velocity = autoVelocity = 0;
+      }
       function sync() {
         cancelAnimationFrame(frame);
-        if (paused || document.hidden) {
-          release();
-          targetTime = time;
-          velocity = 0;
-        }
+        if (paused || document.hidden) stopFlow();
         last = undefined;
         if (render && !paused && !document.hidden) frame = requestAnimationFrame(animate);
       }
       function fallback() {
-        release();
-        targetTime = time;
-        velocity = 0;
+        stopFlow();
         render = undefined;
         cancelAnimationFrame(frame);
         canvas.hidden = true;
@@ -1370,6 +1381,6 @@ ${sharedDisc}
       });
       start();
     </script>
-    <script src="./wok/layers.js?v=cooking-8s" async fetchpriority="low"></script>
+    <script src="./wok/layers.js?v=cooking-20s" async fetchpriority="low"></script>
   </body>
 </html>
