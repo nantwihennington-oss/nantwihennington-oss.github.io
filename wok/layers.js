@@ -530,16 +530,17 @@ function createWok(gl) {
     gl.disable(gl.BLEND);
     for (const a of attrs) gl.disableVertexAttribArray(a);
   }
-  return (p,d,zoom,swarm,travel,material) => {
+  return (p,d,zoom,swarm,travel,material,autoTravel=travel) => {
     const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
     const framing=1+.18*smooth(1.06,1.7,h/w);
     const lens=min(h,1.5*w)/framing;
     const fit=(lens+(min(lens,1.08*w)-lens)*smooth(.08,.85,d))*zoom;
     paintPan(p,d,fit,w,h);
     if (d<.84) swarm(travel,material);
-    // Retime the original food and steam paths together. Wrap after scaling
-    // signed travel so crossing the pan's four-second seam never resets them.
-    const cookingPhase=fract(travel/8+.15);
+    // One idle loop in 20 seconds. Keep signed pointer motion and its
+    // inertia at half the previous 1/8 cycle per unit of travel.
+    const pointerTravel=travel-autoTravel;
+    const cookingPhase=fract(.15+autoTravel/20+pointerTravel/16);
     if (d>.452) toss(cookingPhase,p,d,fit,w,h);
     steam(cookingPhase,d,zoom,fit);
   };
