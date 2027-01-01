@@ -238,6 +238,37 @@ function createWok(gl) {
       vec3 color=mix(soot,flameColor,fire*splitBrush*(.93+.11*bristle.x+.096*tooth));
       return gate*color;
     }
+    mat2 rotateIron(float angle) {
+      float c=cos(angle),s=sin(angle);
+      return mat2(c,s,-s,c);
+    }
+    vec4 paintedIron(vec2 q) {
+      // Continue the painted lip through both former handle and rivet sectors.
+      float repair=smoothstep(419.,447.,abs(q.x))*(1.-smoothstep(139.,182.,abs(q.y)));
+      vec4 ironA=texture2D(iron,.5+q/1840.);
+      vec4 ironB=texture2D(iron,.5+rotateIron(.87)*q/1840.);
+      return mix(ironA,ironB,repair);
+    }
+    // Wick a little of the original pigment out through the paper fibres.
+    // The solid lip stays rigid. The translucent edge moves in local patches.
+    vec4 rimWash(vec2 q,float r,float phase,float d) {
+      vec4 metal=paintedIron(q);
+      if (r<484. || r>672.) return metal;
+      vec2 radial=q/r, tangent=vec2(-radial.y,radial.x);
+      vec2 tide=vec2(cos(phase),sin(phase));
+      vec2 pool=brushNoise(q/82.+.86*tide);
+      vec2 bloom=brushNoise(q/34.+.84*pool+.54*tide.yx);
+      vec2 fibre=brushNoise(q/9.+.81*bloom+.49*pool);
+      float pulse=.5+.5*sin(2.*phase+4.1*pool.x+1.6*bloom.y-.037*(r-490.));
+      float spread=24.+13.*pool.y+9.*bloom.x+4.*fibre.y+17.*pulse;
+      vec2 source=q-radial*max(5.,spread)+tangent*(13.*pool.x+6.*bloom.y);
+      vec4 ink=paintedIron(source);
+      float wet=smoothstep(484.,534.,r)*(1.-smoothstep(588.,672.,r))*smoothstep(.18,.62,d);
+      float opacity=wet*(1.-metal.a)*ink.a*(.36+.14*bloom.y+.12*fibre.x+.16*pulse);
+      vec3 pigment=mix(ink.rgb,vec3(.39,.41,.44),.48);
+      float coverage=metal.a+opacity;
+      return vec4((metal.rgb*metal.a+pigment*opacity)/max(coverage,.0001),coverage);
+    }
     void main() {
       float d=view.w, phase=view.z;
       vec2 p=(gl_FragCoord.xy-view.xy)*vec2(1.,-1.)/span;
@@ -247,16 +278,17 @@ function createWok(gl) {
         gl_FragColor=vec4(flames,smoothstep(.26,.72,d));
         return;
       }
+      // A two-degree turn either side of centre, with no lift, tilt or scaling.
+      vec2 q=rotateIron(-.034906585*sin(phase))*(1840.*p);
       float phi=atan(p.y,p.x+.000001)-phase;
       float roll=phi+5.86*pow(max(0.,(r-51.)/408.),.59);
       float brush=sin(4.*roll)+.45*cos(11.*phi+.056*r)+.16*sin(21.*phi+.185*r);
       // The dark aperture grows outwards as the old inner wall closes into iron.
-      // Reveal the handles slightly later, along the same broken brush front.
       float lip=1.-smoothstep(23.,116.,abs(r-478.));
       float onset=.143+.215*smoothstep(48.,430.,r)-.195*lip
                  +.046*brush+.061*smoothstep(529.,672.,r);
       float alpha=smoothstep(max(.018,onset),onset+.232,d);
-      vec4 tex=texture2D(iron,p+.5);
+      vec4 tex=rimWash(q,r,phase,d);
       vec3 surface=tex.rgb*tex.a;
       float t=r/478.;
       vec4 sauce=mix(vec4(10,9,11,1),vec4(19,14,15,1),min(t/.18,1.));
@@ -511,6 +543,21 @@ function createSteam(gl) {
     [3.59,725,2.64,.67,.30,.77,0], [5.25,762,2.68,6.1,.32,.73,0],
     [1.83,247,5.3,1.48,.98,.99,2], [4.97,252,5.18,4.76,.91,1.1,2]
   ];
+  // Give each plume its own gusts, taper and curl. Harmonics stay integral so
+  // reversing the shared clock retraces the same smoke, including the loop seam.
+  const plumes=jets.map((jet,j)=>{
+    const seed=jet[3]+j*2.39996;
+    const rolls=Array.from({length:3},(_,i)=>{
+      const a=seed+4.17*i;
+      return {
+        a, birth:(i+.24*sin(a))/3+.13*j+jet[3]/TAU,
+        sign:cos(a+.43)>0?1:-1, stretch:1+.32*cos(2.34*a),
+        size:.91+.26*sin(1.84*a), winding:5.65+1.36*cos(a),
+        speed:1+(j+i*2)%3
+      };
+    });
+    return {seed,rolls,frequency:2+j%3,reach:.078+.044*cos(seed),wave:8.8+2.32*sin(seed)};
+  });
   const side = 512;
   const stamps = new Float32Array(17000*4);
   let cursor = 0;
@@ -525,54 +572,72 @@ function createSteam(gl) {
     cursor = 0;
     for (let j=0; j<jets.length; j++) {
       const [base,end,curve,offset,level,scale,spin] = jets[j];
-      const steps = spin ? 150 : 300, emit = p*3+offset;
+      const {seed,rolls,frequency,reach,wave}=plumes[j];
+      const steps = spin ? 150 : 300, emit = p*frequency+offset;
       const start = spin===2 ? 26 : spin ? 21 : j<3 ? 33 : 75;
+      const sway=sin(p+seed)+.46*cos(2*p-offset);
+      const height=1+reach*(.64*sin(p-seed)+.36*sin(3*p+offset));
+      const breadth=1+.18*cos(2*p+seed);
       let lx,ly;
       for (let k=0; k<=steps; k++) {
-        const s=k/steps, m=emit-s*(spin?7.19:10.8);
-        const r=start+(end-start)*(.94*s+.06*s*s)+s*(18*sin(m-1)+12*cos(m*1.71+offset-emit*.71));
+        const s=k/steps, m=emit-s*(spin?7.19:wave);
+        const wind=sin(2*p+seed-s*6.7)+.42*cos(3*p-offset-13.8*s);
+        const drift=s*(spin?.44:1);
+        const r=start+(end-start)*(.94*s+.06*s*s)*height
+                    +s*(18*sin(m-1)+12*cos(m*1.71+offset-emit*.71))+21*drift*wind;
         const a=base+p*spin-curve*(spin===2?1-exp(-3.16*s):s**1.13)
-               +.19*sin(offset+p-3*s)+.083*sin(m+.42)+.047*cos(2*m+.4*j);
+               +.19*sin(offset+p-3*s)+.083*sin(m+.42)+.047*cos(2*m+.4*j)
+               +drift*(.19*sway+.16*wind+.044*sin(4*p+seed-21*s));
         const x=r*cos(a),y=r*sin(a),dx=x-lx,dy=y-ly;
         lx=x;ly=y;
         if (!k) continue;
         const ds=sqrt(dx*dx+dy*dy)+.001, scatter=smooth(310,600,r);
-        const gain=level*smooth(0,.091,s)*smooth(0,.278,1-s)*(.84+.29*cos(m)+.13*sin(2*m+1.8));
+        const gain=level*smooth(0,.091,s)*smooth(0,.278,1-s)*(.84+.29*cos(m)+.13*sin(2*m+1.8))
+                   *(1+.29*drift*sin(3*p+seed-18*s)+.16*wind);
         const weight=ds*gain*(spin ? .97 : .58+.35*(1-smooth(120,300,r))+.57*scatter);
         if (weight<.001) continue;
-        const w=scale*(spin===2 ? 12+20*s : 12+27*s+31*s*s+11*scatter)
-               *(1+.32*sin(m-.63)+.12*cos(2*m-1));
+        const w=scale*breadth*(spin===2 ? 12+20*s : 12+27*s+31*s*s+11*scatter)
+               *(1+.32*sin(m-.63)+.12*cos(2*m-1)+.12*drift*wind);
+        const fork=drift*(.35+.65*scatter)*sin(2*p+seed-10*s);
         // Sparse broad washes, then the five finer separated bristles.
         if (k%6===0) dab(x,y,w*2.16,6*weight*.44);
         if (k%2===0) dab(x,y,w,2*weight*.46);
         for (let n=0;n<5;n++) {
-          const off=w*((n-2)*.426+.24*sin(m+n*1.22)+.12*sin(2*m+n*3.42)+.088*cos(3*m+n))/ds;
+          const off=w*((n-2)*.426+.24*sin(m+n*1.22)+.12*sin(2*m+n*3.42)+.088*cos(3*m+n)
+                       +(n===4?.93:n===0?-.71:0)*fork)/ds;
           const mass=weight*(n===2 ? .55 : .153)*(.87+.22*sin(2*m+n+offset));
           dab(x-dy*off,y+dx*off,w*(n===2 ? .18 : .137)+1.72,mass);
         }
       }
       if (j>=3) continue;
-      // Three rolls condense, travel out along each long plume and disperse.
-      for (let c=0;c<3;c++) {
-        const s=((p*2+offset)/TAU+c*.339+.11*j)%1, r=117+(end-100)*s;
+      // Stagger each eddy's birth, then shear and flatten it along its path.
+      for (const roll of rolls) {
+        const {a:seedRoll,birth,sign,stretch,size,winding,speed}=roll;
+        const age=p*speed/TAU+birth+.037*sin(p+seedRoll);
+        const s=age-Math.floor(age), r=117+(end-100)*s*height;
         const gain=smooth(0,.29,s)*smooth(0,.265,1-s)*level;
         if (gain<.001) continue;
-        const m=emit-s*10.8, sign=c===1 ? -1 : 1;
-        const a=base-curve*((r-33)/(end-33))**1.13+.19*sin(offset+p-3*s)+.09*sin(m);
-        const bloom=(.34+.66*s)*(.83+.25*cos(offset+c));
-        const cx=r*cos(a)+sign*sin(a)*24,cy=r*sin(a)-sign*cos(a)*24;
+        const m=emit-s*wave, wind=sin(2*p+seed-s*6.7)+.42*cos(3*p-offset-13.8*s);
+        const a=base-curve*((r-33)/((end-33)*height))**1.13+.19*sin(offset+p-3*s)
+               +.09*sin(m)+s*(.19*sway+.16*wind);
+        const bloom=(.34+.66*s)*size*(1+.19*sin(2*p+seedRoll-5*s));
+        const skew=stretch+.15*sin(p+seedRoll+4*s);
+        const ca=cos(a),sa=sin(a),offsetR=sign*(22+48*s+21*sin(m+seedRoll));
+        const cx=r*ca+sa*offsetR,cy=r*sa-ca*offsetR;
         dab(cx,cy,128*bloom,128*bloom*gain*.33);
         for (let k=0;k<=60;k++) {
-          const u=k/60,phi=a+sign*(.45+u*5.86+3.48*s+.34*sin(m));
-          const rad=bloom*(111-91*u)*(1+.11*cos(3*phi+.81));
-          const x=cx+rad*cos(phi),y=cy+rad*sin(phi),dx=x-lx,dy=y-ly;
+          const u=k/60,phi=sign*(.45+u*winding+3.48*s+.34*sin(m)+.39*sin(seedRoll+u*5));
+          const rad=bloom*(111-91*u)*(1+.18*cos(3*phi+seedRoll)+.1*sin(5*phi+p));
+          const tangent=rad*(skew*cos(phi)+.22*sin(phi*2+seedRoll));
+          const normal=rad*sin(phi)/skew;
+          const x=cx+tangent*ca-normal*sa,y=cy+tangent*sa+normal*ca,dx=x-lx,dy=y-ly;
           lx=x;ly=y;
           if (!k) continue;
           const h=(.56+.44*sin(PI*u))*(28+27*u)*bloom;
           const mass=sqrt(dx*dx+dy*dy)*gain*sin(PI*u)**.84;
           dab(x,y,h*1.65,mass*.55);
           dab(x,y,h*.49+2,mass*.39);
-          dab(x-.27*h*cos(phi),y-.27*h*sin(phi),h*.18+1.8,mass*.37);
+          dab(x-.27*h*cos(a+phi),y-.27*h*sin(a+phi),h*.18+1.8,mass*.37);
         }
       }
     }
