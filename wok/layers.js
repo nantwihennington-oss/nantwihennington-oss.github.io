@@ -249,11 +249,18 @@ function createWok(gl) {
       vec4 ironB=texture2D(iron,.5+rotateIron(.87)*q/1840.);
       return mix(ironA,ironB,repair);
     }
-    // Wick a little of the original pigment out through the paper fibres.
-    // The solid lip stays rigid. The translucent edge moves in local patches.
-    vec4 rimWash(vec2 q,float r,float phase,float d) {
-      vec4 metal=paintedIron(q);
+    // The iron moves as a rigid body. The wet pigment sweeps farther
+    // along the circumference, following the lip into each reversal.
+    vec4 rimWash(vec2 position,float r,float phase,float d) {
+      float turn=6.*sin(phase);
+      float sweep=20.*sin(phase-.18);
+      float angle=mix(turn,sweep,smoothstep(450.,552.,r));
+      vec4 metal=paintedIron(rotateIron(-radians(angle))*position);
       if (r<484. || r>672.) return metal;
+      // The dilute wash trails the denser stroke. All three layers use
+      // the same signed phase, so their motion also works in reverse.
+      float drift=26.*sin(phase-.36);
+      vec2 q=rotateIron(-radians(drift))*position;
       vec2 radial=q/r, tangent=vec2(-radial.y,radial.x);
       vec2 tide=vec2(cos(phase),sin(phase));
       vec2 pool=brushNoise(q/82.+.86*tide);
@@ -264,8 +271,13 @@ function createWok(gl) {
       vec2 source=q-radial*max(5.,spread)+tangent*(13.*pool.x+6.*bloom.y);
       vec4 ink=paintedIron(source);
       float wet=smoothstep(484.,534.,r)*(1.-smoothstep(588.,672.,r))*smoothstep(.18,.62,d);
+      // Let the existing light and dark patches carry the movement even
+      // where the steam passes in front of the lip.
+      float stroke=smoothstep(-.42,.74,pool.x+.41*bloom.y+.18*fibre.x);
+      float contrast=1.+wet*(.76*stroke-.21);
+      metal.rgb*=contrast;
       float opacity=wet*(1.-metal.a)*ink.a*(.36+.14*bloom.y+.12*fibre.x+.16*pulse);
-      vec3 pigment=mix(ink.rgb,vec3(.39,.41,.44),.48);
+      vec3 pigment=mix(ink.rgb,vec3(.39,.41,.44),.48)*contrast;
       float coverage=metal.a+opacity;
       return vec4((metal.rgb*metal.a+pigment*opacity)/max(coverage,.0001),coverage);
     }
@@ -278,8 +290,6 @@ function createWok(gl) {
         gl_FragColor=vec4(flames,smoothstep(.26,.72,d));
         return;
       }
-      // A two-degree turn either side of centre, with no lift, tilt or scaling.
-      vec2 q=rotateIron(-.034906585*sin(phase))*(1840.*p);
       float phi=atan(p.y,p.x+.000001)-phase;
       float roll=phi+5.86*pow(max(0.,(r-51.)/408.),.59);
       float brush=sin(4.*roll)+.45*cos(11.*phi+.056*r)+.16*sin(21.*phi+.185*r);
@@ -288,7 +298,7 @@ function createWok(gl) {
       float onset=.143+.215*smoothstep(48.,430.,r)-.195*lip
                  +.046*brush+.061*smoothstep(529.,672.,r);
       float alpha=smoothstep(max(.018,onset),onset+.232,d);
-      vec4 tex=rimWash(q,r,phase,d);
+      vec4 tex=rimWash(1840.*p,r,phase,d);
       vec3 surface=tex.rgb*tex.a;
       float t=r/478.;
       vec4 sauce=mix(vec4(10,9,11,1),vec4(19,14,15,1),min(t/.18,1.));
